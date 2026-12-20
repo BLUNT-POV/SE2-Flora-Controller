@@ -28,10 +28,6 @@ and the `FloraController` folder in the same folder as `SE2FloraController.dll`;
   Launch Options, and add `-plugins:"C:\Games\SE2FloraController\SE2FloraController.dll"` (if you used your own plugins folder,
   put its path there instead).
 
-**Using Flora Controller together with GPS HUD Control or Sherpa from Steam?** Put them all in one `-plugins:` entry with a `;` between them.
-With separate entries, only the first plugin starts.
-`-plugins:"C:\Games\SE2FloraController\SE2FloraController.dll;C:\Games\SE2GPSControl\SE2GPSControl.dll;C:\Games\SPS\SE2Drivetrain.dll"`
-
 In game: load a COPY of a world and place a Flora Controller on a base or on the ground (build menu, Automation, Inputs).
 It starts clearing at once.
 
@@ -76,7 +72,7 @@ None. Everything is in the terminal.
 - Prototype: single player only. Everyone who plays the world needs the plugin.
 - Not tested in game yet: the boulders of 32 m or more, trees felled by hand, the block on a ship, survival, and a new
   game started from a saved world.
-- `launch.cmd` starts Flora Controller only. To run it together with another plugin, use Option 2.
+- `launch.cmd` starts Flora Controller only.
 - Built against Space Engineers 2 4.1.1.97 (Steam). A game update can break it.
 
 ## Logs
