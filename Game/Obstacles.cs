@@ -94,6 +94,7 @@ internal static class Obstacles
                 Inverse = Quaternion.Inverse(at.Orientation),
                 Cells = cells,
                 Distance = distance,
+                Solid = true,
                 Soft = true,
                 BoundCenter = at.Position + (Vector3D)(at.Orientation * center),
                 BoundRadius = radius + distance,

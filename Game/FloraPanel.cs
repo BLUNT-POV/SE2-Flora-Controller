@@ -28,7 +28,7 @@ internal static class FloraPanel
     private sealed class Ui
     {
         public StackPanel Root = null!;
-        public Button Off = null!, On = null!, Whole = null!, Here = null!, Solid = null!, Both = null!;
+        public Button Off = null!, On = null!, Whole = null!, Here = null!, Solid = null!, Soft = null!, Both = null!;
         public Border Track = null!, Fill = null!;
         public TextBlock Distance = null!, Status = null!;
         public StackPanel Details = null!;
@@ -158,8 +158,9 @@ internal static class FloraPanel
         var ui = new Ui();
         ui.Off = MakeButton("Off", () => Change(ui, ui.Settings with { On = false }));
         ui.On = MakeButton("On", () => Change(ui, ui.Settings with { On = true }));
-        ui.Solid = MakeButton("Solid", () => Change(ui, ui.Settings with { Soft = false }));
-        ui.Both = MakeButton("Both", () => Change(ui, ui.Settings with { Soft = true }));
+        ui.Solid = MakeButton("Solid", () => Change(ui, ui.Settings with { Solid = true, Soft = false }));
+        ui.Soft = MakeButton("Soft", () => Change(ui, ui.Settings with { Solid = false, Soft = true }));
+        ui.Both = MakeButton("Both", () => Change(ui, ui.Settings with { Solid = true, Soft = true }));
         ui.Whole = MakeButton("Whole structure", () => Change(ui, ui.Settings with { WholeStructure = true }));
         ui.Here = MakeButton("Just this block", () => Change(ui, ui.Settings with { WholeStructure = false }));
 
@@ -196,8 +197,8 @@ internal static class FloraPanel
 
         ui.Status = new TextBlock { FontSize = 12, Opacity = 0.8, TextWrapping = TextWrapping.Wrap };
         ui.Details = new StackPanel { Orientation = Orientation.Vertical, Spacing = 6 };
-        ui.Details.Children.Add(Row(Caption("Clear"), ui.Solid, ui.Both));
-        ui.Details.Children.Add(Note("Solid: trees and rocks. Both: bushes and flowers too."));
+        ui.Details.Children.Add(Row(Caption("Clear"), ui.Solid, ui.Soft, ui.Both));
+        ui.Details.Children.Add(Note("Solid: trees and rocks. Soft: bushes and flowers."));
         ui.Details.Children.Add(Row(Caption("Around"), ui.Whole, ui.Here));
         ui.Details.Children.Add(Caption("Distance"));
         ui.Details.Children.Add(Row(less, ui.Track, more, ui.Distance));
@@ -272,8 +273,9 @@ internal static class FloraPanel
         Mark(ui.On, s.On);
         Mark(ui.Whole, s.WholeStructure);
         Mark(ui.Here, !s.WholeStructure);
-        Mark(ui.Solid, !s.Soft);
-        Mark(ui.Both, s.Soft);
+        Mark(ui.Solid, s.Solid && !s.Soft);
+        Mark(ui.Soft, !s.Solid);
+        Mark(ui.Both, s.Solid && s.Soft);
         ui.Distance.Text = $"{s.Distance} m";
         ui.Fill.Width = TrackWidth * Math.Sqrt((double)(s.Distance - ClearSettings.MinDistance) / (ClearSettings.MaxDistance - ClearSettings.MinDistance));
     }

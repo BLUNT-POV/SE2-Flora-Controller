@@ -1,11 +1,12 @@
 # SE2 - Flora Controller
 
-Space Engineers 2 prototype plugin (`SE2FloraController.dll`) that adds one block, the Flora Controller. It keeps trees,
-plants, rocks and boulders off your base or a piece of open terrain, and gives them back when you no longer need the space.
+Space Engineers 2 prototype plugin (`SE2FloraController.dll`) that adds one block, the Flora Controller.
+
+It removes Solid flora (trees, plants, rocks, boulders) and Soft flora (bushes, ferns, flowers and tall grass) off your base or a terrain area up to 250 m. The range is adjustable and can be reduced, or the block turned off or removed, to return the flora to the area (after you save and reload).
 
 - **Works by itself:** place the block and it starts clearing the whole structure and 5 m around it.
 - **You set how far:** 1 to 250 m, around the whole structure or just around the block.
-- **You set what goes:** only solid things (trees, rocks), or bushes and flowers too.
+- **You set what goes:** solid flora, soft flora, or both.
 - **It can be undone:** what the block no longer covers is back after you save and reload.
 - **The ground is never changed.**
 
@@ -38,7 +39,7 @@ Open the block's terminal and select the Flora Controller in the list. The FLORA
 | Setting | Choices | New block |
 |---|---|---|
 | **Clearing** | Off, On | On |
-| **Clear** | **Solid:** trees, rocks and boulders. **Both:** bushes, ferns, flowers and tall grass too | Solid |
+| **Clear** | **Solid:** trees, rocks and boulders. **Soft:** bushes, ferns, flowers and tall grass. **Both** | Solid |
 | **Around** | **Whole structure** the block is on, or **Just this block** | Whole structure |
 | **Distance** | 1 to 250 m | 5 m |
 
@@ -46,7 +47,7 @@ The box also shows how many plants were removed since loading, and how many come
 
 ## Took too much away?
 
-Reduce the distance, go from Both back to Solid, switch the block Off or remove it. Then **save and reload**: what the block
+Reduce the distance, go from Both to Solid or Soft, switch the block Off or remove it. Then **save and reload**: what the block
 no longer covers is back.
 
 - A plant never comes back where a vehicle, structure or player is. It waits until you save with the spot free, and returns on
@@ -70,7 +71,7 @@ None. Everything is in the terminal.
 ## Known limits
 
 - Prototype: single player only. Everyone who plays the world needs the plugin.
-- Not tested in game yet: the boulders of 32 m or more, trees felled by hand, the block on a ship, survival, and a new
+- Not tested in game yet: the Soft choice, boulders of 32 m or more, trees felled by hand, the block on a ship, survival, and a new
   game started from a saved world.
 - `launch.cmd` starts Flora Controller only.
 - Built against Space Engineers 2 4.1.1.97 (Steam). A game update can break it.

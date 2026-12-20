@@ -14,9 +14,12 @@ internal sealed class Zone
     public required Quaternion Inverse;       // world directions -> grid directions
     public required Cell[] Cells;             // grid space, metres
     public required float Distance;
-    public required bool Soft;                // also clear flora without a collider
+    public required bool Solid;               // clear flora with a collider, and boulders
+    public required bool Soft;                // clear flora without a collider
     public required Vector3D BoundCenter;     // world sphere around everything, distance included
     public required double BoundRadius;
+
+    public bool Takes(bool solid) => solid ? Solid : Soft;
 
     public bool MayTouch(Vector3D center, double radius) =>
         (center - BoundCenter).LengthSquared() <= (BoundRadius + radius) * (BoundRadius + radius);

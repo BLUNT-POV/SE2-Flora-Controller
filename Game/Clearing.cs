@@ -176,8 +176,8 @@ internal static class Clearing
     private static void CountReturning()
     {
         GiveBack.ZonesChanged(
-            s => _active.Any(p => (s.Solid || p.Zone!.Soft) && p.Zone!.MayTouch(s.Center, s.Half.Length()) && p.Zone!.Contains(s.Center, s.Half, p.Zone.Distance)),
-            c => _active.Any(p => p.Zone!.Contains(c, Vector3.Zero, p.Zone.Distance)));
+            s => _active.Any(p => p.Zone!.Takes(s.Solid) && p.Zone!.MayTouch(s.Center, s.Half.Length()) && p.Zone!.Contains(s.Center, s.Half, p.Zone.Distance)),
+            c => _active.Any(p => p.Zone!.Solid && p.Zone.Contains(c, Vector3.Zero, p.Zone.Distance)));
         if (GiveBack.Returning != _loggedReturning)
         {
             _loggedReturning = GiveBack.Returning;
@@ -234,7 +234,7 @@ internal static class Clearing
         if (blocks.Count == 0)
             blocks.Add(Metres(cube));
         Zone.Cell[] cells = Zone.Cover(blocks);
-        if (state.Zone is { } old && old.Distance == settings.Distance && old.Soft == settings.Soft && old.Origin == at.Position && old.Cells.AsSpan().SequenceEqual(cells))
+        if (state.Zone is { } old && old.Distance == settings.Distance && old.Solid == settings.Solid && old.Soft == settings.Soft && old.Origin == at.Position && old.Cells.AsSpan().SequenceEqual(cells))
             return false; // building inside the same outline changes nothing
 
         Vector3 low = new(float.MaxValue), high = new(float.MinValue);
@@ -245,11 +245,12 @@ internal static class Clearing
             Inverse = Quaternion.Inverse(at.Orientation),
             Cells = cells,
             Distance = settings.Distance,
+            Solid = settings.Solid,
             Soft = settings.Soft,
             BoundCenter = at.Position + (Vector3D)(at.Orientation * ((low + high) * 0.5f)),
             BoundRadius = ((high - low) * 0.5f).Length() + settings.Distance,
         };
-        Log.Write($"Zone on '{grid.DisplayName}': {(settings.WholeStructure ? $"whole structure ({blocks.Count} blocks, {cells.Length} boxes)" : "around the block")}, {settings.Distance} m, {(settings.Soft ? "soft flora too" : "solid flora only")}.");
+        Log.Write($"Zone on '{grid.DisplayName}': {(settings.WholeStructure ? $"whole structure ({blocks.Count} blocks, {cells.Length} boxes)" : "around the block")}, {settings.Distance} m, {(!settings.Solid ? "soft flora only" : settings.Soft ? "solid and soft flora" : "solid flora only")}.");
         return true;
     }
 
@@ -383,7 +384,7 @@ internal static class Clearing
             bool? known = null;
             bool Solid() => known ??= ((FloraItemDefinition)GetDefinition!.Invoke(builder, [item])!).HasCollider;
             // Soft flora (bushes, ferns, flowers) has no collider: nothing to crash into.
-            bool Covers(Zone z) => z.Contains(box.Center, half, z.Distance) && (z.Soft || Solid());
+            bool Covers(Zone z) => z.Contains(box.Center, half, z.Distance) && (z.Solid && z.Soft || z.Takes(Solid()));
             if (waits)
             {
                 GiveBack.Add(flora, id, new GiveBack.Spot(box.Center, half, Solid()));
@@ -452,7 +453,7 @@ internal static class Clearing
                 continue;
             Vector3D position = transform.WorldTransform.Position;
             foreach (PanelState p in _active)
-                if (p.Zone!.MayTouch(position, 0) && p.Zone.Contains(position, Vector3.Zero, p.Zone.Distance))
+                if (p.Zone!.Solid && p.Zone.MayTouch(position, 0) && p.Zone.Contains(position, Vector3.Zero, p.Zone.Distance))
                 {
                     (hits ??= new()).Add((e, p));
                     break;
@@ -495,7 +496,7 @@ internal static class Clearing
             float size = voxels.Storage.Size.X * voxels.VoxelSize;
             foreach (PanelState p in _active)
             {
-                if (!p.Zone!.MayTouch(center, 0) || !p.Zone.Contains(center, Vector3.Zero, p.Zone.Distance))
+                if (!p.Zone!.Solid || !p.Zone.MayTouch(center, 0) || !p.Zone.Contains(center, Vector3.Zero, p.Zone.Distance))
                     continue;
                 if (p.Zone.Contains(center, new Vector3(size * 0.5f), 0))
                 {

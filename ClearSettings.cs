@@ -5,7 +5,7 @@ namespace SE2FloraController;
 /// characters: nothing to see in the terminal, but it is stored in the world, copied with
 /// blueprints, and harmless without the plugin.
 /// </summary>
-internal readonly record struct ClearSettings(bool On, bool WholeStructure, int Distance, bool Soft = false, bool Old = false)
+internal readonly record struct ClearSettings(bool On, bool WholeStructure, int Distance, bool Solid = true, bool Soft = false, bool Old = false)
 {
     public const int MinDistance = 1, MaxDistance = 250;
     /// <summary>A freshly placed block clears its whole structure, 5 m around, and leaves soft flora.</summary>
@@ -15,23 +15,24 @@ internal readonly record struct ClearSettings(bool On, bool WholeStructure, int 
     // takes over the destroyed plants in its area once (see Clearing), then loses the mark.
 
     private const char Edge = '\u2060', Zero = '\u200B', One = '\u200C';
-    private const int Bits = 12; // on, whole, soft flora too, not old, 8 bits of distance (bits that did not exist yet were always 0)
+    private const int Bits = 13, OldBits = 12; // soft only (new in 13), on, whole, soft flora too, not old, 8 bits of distance (bits that did not exist yet were always 0)
 
     public static bool TryRead(string? name, out ClearSettings settings)
     {
         settings = Default;
         int start = name?.IndexOf(Edge) ?? -1;
-        if (start < 0 || name!.Length < start + Bits + 2 || name[start + Bits + 1] != Edge)
+        int bits = start < 0 ? 0 : name!.IndexOf(Edge, start + 1) - start - 1;
+        if (bits != Bits && bits != OldBits)
             return false;
         int value = 0;
-        for (int i = 0; i < Bits; i++)
+        for (int i = 0; i < bits; i++)
         {
-            char c = name[start + 1 + i];
+            char c = name![start + 1 + i];
             if (c != Zero && c != One)
                 return false;
             value = (value << 1) | (c == One ? 1 : 0);
         }
-        settings = new((value >> 11 & 1) != 0, (value >> 10 & 1) != 0, Math.Clamp(value & 255, MinDistance, MaxDistance), (value >> 9 & 1) != 0, (value >> 8 & 1) == 0);
+        settings = new((value >> 11 & 1) != 0, (value >> 10 & 1) != 0, Math.Clamp(value & 255, MinDistance, MaxDistance), Solid: (value >> 12 & 1) == 0, Soft: (value >> 9 & 1) != 0, Old: (value >> 8 & 1) == 0);
         return true;
     }
 
@@ -41,7 +42,7 @@ internal readonly record struct ClearSettings(bool On, bool WholeStructure, int 
         foreach (char c in name ?? "")
             if (c != Edge && c != Zero && c != One)
                 sb.Append(c);
-        int value = (On ? 1 << 11 : 0) | (WholeStructure ? 1 << 10 : 0) | (Soft ? 1 << 9 : 0) | (Old ? 0 : 1 << 8) | Math.Clamp(Distance, MinDistance, MaxDistance);
+        int value = (Solid ? 0 : 1 << 12) | (On ? 1 << 11 : 0) | (WholeStructure ? 1 << 10 : 0) | (Soft ? 1 << 9 : 0) | (Old ? 0 : 1 << 8) | Math.Clamp(Distance, MinDistance, MaxDistance);
         sb.Append(Edge);
         for (int i = Bits - 1; i >= 0; i--)
             sb.Append((value >> i & 1) != 0 ? One : Zero);
