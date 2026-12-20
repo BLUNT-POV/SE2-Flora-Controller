@@ -1,0 +1,59 @@
+using SE2Core;
+
+namespace SE2FloraController.Game;
+
+/// <summary>The plugin's features and the game hooks/members each needs (checked before patching).</summary>
+[FeatureDeclarations]
+internal static class Hooks
+{
+    public static Feature Main = null!, Debris = null!, Boulders = null!, Panel = null!, Undo = null!;
+
+    public static void Declare()
+    {
+        Main = Feature.Define("Flora clearing", f =>
+        {
+            const string ns = "Keen.VRage.Voxels.Components.Flora.";
+            Clearing.CalculateBoundingBox = (System.Reflection.MethodInfo?)f.NeedMethod("Keen.VRage.Voxels.Storage.Planet.PlanetEnvironment.FloraItemInstance", "CalculateBoundingBox");
+            Clearing.RemoveFloraForInstance = (System.Reflection.MethodInfo?)f.NeedMethod(ns + "PlanetFloraSectorPhysicsComponent", "RemoveFloraForInstance");
+            Clearing.RemoveFloraInstance = (System.Reflection.MethodInfo?)f.NeedMethod(ns + "PlanetFloraServerComponent", "RemoveFloraInstance");
+            Clearing.RemoveFloraPrefab = (System.Reflection.MethodInfo?)f.NeedMethod(ns + "PlanetFloraServerComponent", "RemoveFloraPrefab");
+            Clearing.GetDefinition = (System.Reflection.MethodInfo?)f.NeedMethod("Keen.VRage.Voxels.Storage.Planet.PlanetEnvironment.LogicalFloraSectorObjectBuilder", "GetDefinition");
+            Clearing.ItemDefinitions = f.NeedField(ns + "PlanetFloraComponent", "FloraItemDefinitionPostProcessor");
+            // Stop BEFORE the game destroys the world: touching destroyed objects can crash it on exit.
+            try { System.Reflection.Assembly.Load("SpaceEngineers2"); } catch { }
+            f.Prefix("Keen.Game2.GameAppComponent", "ExitGame", typeof(Clearing), nameof(Clearing.OnExitGame));
+            f.Prefix("Keen.Game2.Simulation.RuntimeSystems.CoreScenes.GameCoreScene", "UnloadAllScenes", typeof(Clearing), nameof(Clearing.OnUnloadAllScenes));
+        });
+
+        // Without this, clearing still works but every wiped tree breaks apart visibly.
+        Debris = Feature.Define("No debris when clearing", f =>
+        {
+            const string client = "Keen.VRage.Voxels.Client.Components.PlanetFloraClientComponent";
+            Clearing.KnownRemoved = (System.Reflection.MethodInfo?)f.NeedMethod(client, "IsRemoved");
+            f.Prefix(client, "OnReceiveRemovedEntityOnClient", typeof(Clearing), nameof(Clearing.SkipDebris));
+        }, Main);
+
+        Boulders = Feature.Define("Big boulders", f =>
+            Clearing.BoulderDeleted = (System.Reflection.MethodInfo?)f.NeedMethod("Keen.VRage.Voxels.Components.PlanetEnvironmentServerComponent", "OnPlanetEntityNotAboveIsoSignaled"), Main);
+
+        Undo = Feature.Define("Give plants back", f =>
+        {
+            GiveBack.DestroyedItems = f.NeedField("Keen.VRage.Voxels.Components.Flora.PlanetFloraServerComponentObjectBuilder", "DestroyedFloraItems");
+            GiveBack.DeletedEntities = f.NeedField("Keen.VRage.Voxels.Components.PlanetEnvironmentServerComponentObjectBuilder", "DeletedEntities");
+            f.Postfix("Keen.VRage.Voxels.Components.Flora.PlanetFloraServerComponent", "Serialize", typeof(GiveBack), nameof(GiveBack.SaveFloraPostfix));
+            f.Postfix("Keen.VRage.Voxels.Components.PlanetEnvironmentServerComponent", "Serialize", typeof(GiveBack), nameof(GiveBack.SaveBouldersPostfix));
+        }, Main);
+
+        Panel = Feature.Define("Settings in the terminal", f =>
+        {
+            const string vm = "Keen.Game2.Client.UI.TerminalScreen.ControlPanel.ControlPanelViewModel";
+            FloraPanel.InspectedBlocks = f.NeedField(vm, "_inspectedBlocks");
+            f.Postfix(vm, ".ctor", typeof(FloraPanel), nameof(FloraPanel.CtorPostfix), allOverloads: true);
+            f.Postfix("Keen.Game2.Client.UI.TerminalScreen.ControlPanel.TerminalInspectorViewModel", "Show",
+                typeof(FloraPanel), nameof(FloraPanel.ShowPostfix));
+        }, Main);
+    }
+
+    /// <summary>Engine thread, 1 Hz (called by the plugin's pump).</summary>
+    public static void Tick() => Main.Run(Clearing.Tick);
+}

@@ -1,0 +1,13 @@
+bin/
+obj/
+dist/
+.vs/
+*.user
+Game2Dir.local.props
+
+# Block pack: copied or compiled from the game's Mod SDK (Keen's model, textures, icon), so not ours
+# to put in a repository. build-block.sh makes it again. Block/sdk-links holds folder links into the
+# Mod SDK: never add it, never delete it recursively.
+/Block/*
+!/Block/light_albedo.png
+!/Block/light_emissive.png
