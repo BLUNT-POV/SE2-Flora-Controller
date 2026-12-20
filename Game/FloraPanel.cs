@@ -28,7 +28,7 @@ internal static class FloraPanel
     private sealed class Ui
     {
         public StackPanel Root = null!;
-        public Button Off = null!, On = null!, Whole = null!, Here = null!, Solid = null!, Soft = null!, Both = null!;
+        public Button Off = null!, On = null!, Solid = null!, Soft = null!, Both = null!;
         public Border Track = null!, Fill = null!;
         public TextBlock Distance = null!, Status = null!;
         public StackPanel Details = null!;
@@ -161,8 +161,6 @@ internal static class FloraPanel
         ui.Solid = MakeButton("Solid", () => Change(ui, ui.Settings with { Solid = true, Soft = false }));
         ui.Soft = MakeButton("Soft", () => Change(ui, ui.Settings with { Solid = false, Soft = true }));
         ui.Both = MakeButton("Both", () => Change(ui, ui.Settings with { Solid = true, Soft = true }));
-        ui.Whole = MakeButton("Whole structure", () => Change(ui, ui.Settings with { WholeStructure = true }));
-        ui.Here = MakeButton("Just this block", () => Change(ui, ui.Settings with { WholeStructure = false }));
 
         // Own slider: two plain borders, so it does not depend on the game's control styles.
         ui.Fill = new Border { Background = new SolidColorBrush(Color.FromRgb(110, 200, 90)), HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(3) };
@@ -199,7 +197,7 @@ internal static class FloraPanel
         ui.Details = new StackPanel { Orientation = Orientation.Vertical, Spacing = 6 };
         ui.Details.Children.Add(Row(Caption("Clear"), ui.Solid, ui.Soft, ui.Both));
         ui.Details.Children.Add(Note("Solid: trees and rocks. Soft: bushes and flowers."));
-        ui.Details.Children.Add(Row(Caption("Around"), ui.Whole, ui.Here));
+        ui.Details.Children.Add(Note("It can be placed by itself to clear a specified range and does not require power. Or, if placed on a structure it will clear around the entire building to the set range."));
         ui.Details.Children.Add(Caption("Distance"));
         ui.Details.Children.Add(Row(less, ui.Track, more, ui.Distance));
         ui.Details.Children.Add(Note("Took too much away? Reduce the range or switch Off, save and reload."));
@@ -271,8 +269,6 @@ internal static class FloraPanel
         ClearSettings s = ui.Settings;
         Mark(ui.Off, !s.On);
         Mark(ui.On, s.On);
-        Mark(ui.Whole, s.WholeStructure);
-        Mark(ui.Here, !s.WholeStructure);
         Mark(ui.Solid, s.Solid && !s.Soft);
         Mark(ui.Soft, !s.Solid);
         Mark(ui.Both, s.Solid && s.Soft);

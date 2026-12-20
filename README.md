@@ -4,8 +4,10 @@ Space Engineers 2 prototype plugin (`SE2FloraController.dll`) that adds one bloc
 
 It removes Solid flora (trees, plants, rocks, boulders) and Soft flora (bushes, ferns, flowers and tall grass) from your structure or a terrain area up to 250 m. The range is adjustable and can be reduced, or the block turned off or removed, to return the flora to the area (after you save and reload).
 
-- **Works by itself:** place the block and it starts clearing the whole structure and 5 m around it.
-- **You set how far:** 1 to 250 m, around the whole structure or just around the block.
+It can be placed by itself to clear a specified range and does not require power. Or, if placed on a structure it will clear around the entire building to the set range.
+
+- **Works by itself:** place the block and it starts clearing at once, 5 m around.
+- **You set how far:** 1 to 250 m.
 - **You set what goes:** solid flora, soft flora, or both.
 - **It can be undone:** what the block no longer covers is back after you save and reload.
 - **The ground is never changed.**
@@ -36,11 +38,12 @@ It starts clearing at once.
 
 Open the block's terminal and select the Flora Controller in the list. The FLORA CONTROLLER box has:
 
+<img src="images/settings.webp" alt="The Flora Controller box with Clearing, Clear and Distance" width="600">
+
 | Setting | Choices | New block |
 |---|---|---|
 | **Clearing** | Off, On | On |
 | **Clear** | **Solid:** trees, rocks and boulders. **Soft:** bushes, ferns, flowers and tall grass. **Both** | Solid |
-| **Around** | **Whole structure** the block is on, or **Just this block** | Whole structure |
 | **Distance** | 1 to 250 m | 5 m |
 
 The box also shows how many plants were removed since loading, and how many come back after you save and reload.
@@ -71,7 +74,7 @@ None. Everything is in the terminal.
 ## Known limits
 
 - Prototype: single player only. Everyone who plays the world needs the plugin.
-- Not tested in game yet: boulders of 32 m or more, trees felled by hand, the block on a ship, survival, and a new
+- Not tested in game yet: boulders of 32 m or more, trees felled by hand, ships joined by a merge block or connector, survival, and a new
   game started from a saved world.
 - `launch.cmd` starts Flora Controller only.
 - Built against Space Engineers 2 4.1.1.97 (Steam). A game update can break it.

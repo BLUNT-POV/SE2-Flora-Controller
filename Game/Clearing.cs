@@ -219,18 +219,15 @@ internal static class Clearing
         }
         state.Problem = "";
         WorldTransform at = grid.GetWorldTransform(Vector3I.Zero);
-        string signature = $"{settings}|{(settings.WholeStructure ? grid.CubeBlockStorage.Version : 0)}|{at.Position}|{at.Orientation}";
+        string signature = $"{settings}|{grid.CubeBlockStorage.Version}|{at.Position}|{at.Orientation}";
         if (signature == state.Signature)
             return false;
         state.Signature = signature;
 
         var blocks = new List<(Vector3, Vector3)>();
-        if (settings.WholeStructure)
-        {
-            foreach (CubeBlockComponent? b in grid.CubeBlockStorage.GetAllCubeBlocks())
-                if (b != null)
-                    blocks.Add(Metres(b));
-        }
+        foreach (CubeBlockComponent? b in grid.CubeBlockStorage.GetAllCubeBlocks())
+            if (b != null)
+                blocks.Add(Metres(b));
         if (blocks.Count == 0)
             blocks.Add(Metres(cube));
         Zone.Cell[] cells = Zone.Cover(blocks);
@@ -250,7 +247,7 @@ internal static class Clearing
             BoundCenter = at.Position + (Vector3D)(at.Orientation * ((low + high) * 0.5f)),
             BoundRadius = ((high - low) * 0.5f).Length() + settings.Distance,
         };
-        Log.Write($"Zone on '{grid.DisplayName}': {(settings.WholeStructure ? $"whole structure ({blocks.Count} blocks, {cells.Length} boxes)" : "around the block")}, {settings.Distance} m, {(!settings.Solid ? "soft flora only" : settings.Soft ? "solid and soft flora" : "solid flora only")}.");
+        Log.Write($"Zone on '{grid.DisplayName}': {blocks.Count} blocks, {cells.Length} boxes, {settings.Distance} m, {(!settings.Solid ? "soft flora only" : settings.Soft ? "solid and soft flora" : "solid flora only")}.");
         return true;
     }
 
