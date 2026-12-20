@@ -1,7 +1,7 @@
 # SE2 - Flora Controller
 
 Space Engineers 2 prototype plugin (`SE2FloraController.dll`) that adds one block, the Flora Controller. It keeps trees,
-plants, rocks and boulders out of your base or race track, and gives them back when you no longer need the space.
+plants, rocks and boulders off your base or a piece of open terrain, and gives them back when you no longer need the space.
 
 - **Works by itself:** place the block and it starts clearing the whole structure and 5 m around it.
 - **You set how far:** 1 to 250 m, around the whole structure or just around the block.

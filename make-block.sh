@@ -38,7 +38,7 @@ find "$D/Models" -name '*.model' -exec sed -i 's/"FloraController_LastLOD"/"Remo
 R=$(new 6e3ac5b6-0b6a-41c8-b7c0-8743ae3aded8)
 F="$D/FloraController_FunctionalBlockDefinition.partialdef"
 perl -0pi -e "s/\"Name\": \"ControlPanel\"/\"Name\": \"Flora Controller\"/; s/\\{G\\}f91324dd-4566-4ec9-a0e1-88a9e4a0322c/{G}$(new a46903ec-b7ba-4c06-b513-e93cf3474eac)/; s/\"MountPointGeneratorSettings\": \\{.*?\\},\\s*//s; s/\"Recipe\": \"[^\"]*\"/\"Recipe\": \"$R\"/" "$F"
-perl -0pi -e 's/"Name": "ControlPanel"/"Name": "Flora Controller"/; s/"ControlPanelDesc"/"Clears trees, plants, rocks and boulders around a base or race track. Needs the Flora Controller plugin."/; s/"Order": 0/"Order": 5/' "$D/FloraController_BlockKind.def" "$D/FloraController_BlockGroup.def"
+perl -0pi -e 's/"Name": "ControlPanel"/"Name": "Flora Controller"/; s/"ControlPanelDesc"/"Clears trees, plants, rocks and boulders around a base or on open terrain. Needs the Flora Controller plugin."/; s/"Order": 0/"Order": 5/' "$D/FloraController_BlockKind.def" "$D/FloraController_BlockGroup.def"
 # the Control Panel tells the game to keep it out of the terminal list; ours must be listed, or its settings cannot be reached
 perl -0pi -e 's/\{\s*"\$Key": "NO_TERMINAL_FUNCTIONAL",\s*"\$Value": "[^"]*"\s*\},?\s*//' "$D"/FloraController_{Client,Server}Composition.partialdef
 ! grep -l NO_TERMINAL "$D"/*def || { echo "NO_TERMINAL still present"; exit 1; }
