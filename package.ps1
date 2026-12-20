@@ -1,7 +1,7 @@
 # Builds Release and zips a package a player can run without building anything:
-#   SE2FloraController.dll, 0Harmony.dll, launch.cmd (double-click), launch.ps1, find-game.ps1, README.md, 0Harmony-LICENSE.txt,
+#   SE2FloraController.dll, 0Harmony.dll, launch.cmd (double-click), launch.ps1, find-game.ps1, README.pdf, 0Harmony-LICENSE.txt, SE2Core-LICENSE.txt, the FloraController folder (the block),
 #   built-for.txt (the game build it was compiled against - the launcher won't pick an older one)
-# Output: dist\SE2FloraController_v<version>.zip
+# Output: dist\SE2-Flora-Controller_v<version>.zip
 param([string]$Version = "0.1.0")
 $ErrorActionPreference = "Stop"
 $repo = $PSScriptRoot
@@ -21,7 +21,9 @@ Copy-Item (Join-Path $repo "Block\pack\FloraController") $stage -Recurse
 Copy-Item (Join-Path $repo "tools\launch.cmd") $stage
 Copy-Item (Join-Path $repo "tools\launch.ps1") $stage
 Copy-Item (Join-Path $repo "tools\find-game.ps1") $stage
-Copy-Item (Join-Path $repo "README.md") $stage
+& (Join-Path $repo "tools\readme-pdf.ps1") -Out (Join-Path $stage "README.pdf")
+# SE2Core comes from Keen's prototype-engineers skill, also MIT.
+Copy-Item (Join-Path $repo "SE2Core\LICENSE.txt") (Join-Path $stage "SE2Core-LICENSE.txt")
 # Harmony is MIT: its licence text must travel with 0Harmony.dll.
 $harmonyLicense = Join-Path $repo "tools\0Harmony-LICENSE.txt"
 if (-not (Test-Path $harmonyLicense)) { throw "tools\0Harmony-LICENSE.txt is missing; it must ship with 0Harmony.dll. Copy it from the skill's templates folder." }
@@ -37,7 +39,7 @@ if (Test-Path $props) {
     }
 }
 
-$zip = Join-Path $dist "${name}_v$Version.zip"
+$zip = Join-Path $dist "SE2-Flora-Controller_v$Version.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
 # Zip with forward-slash entry names: Compress-Archive in Windows PowerShell 5.1 writes
 # backslashes, which non-Windows unzip tools treat as part of the file name.

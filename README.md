@@ -90,7 +90,7 @@ Uses [Harmony](https://github.com/pardeike/Harmony) (`0Harmony.dll`), MIT licenc
 `0Harmony-LICENSE.txt`.
 
 The code in `SE2Core` comes from Keen Software House's prototype-engineers skill, also MIT licence - see
-`SE2Core/LICENSE.txt`.
+`SE2Core/LICENSE.txt` (`SE2Core-LICENSE.txt` in the zip).
 
 ## Build from source
 
