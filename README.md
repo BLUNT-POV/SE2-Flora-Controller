@@ -71,7 +71,7 @@ None. Everything is in the terminal.
 ## Known limits
 
 - Prototype: single player only. Everyone who plays the world needs the plugin.
-- Not tested in game yet: the Soft choice, boulders of 32 m or more, trees felled by hand, the block on a ship, survival, and a new
+- Not tested in game yet: boulders of 32 m or more, trees felled by hand, the block on a ship, survival, and a new
   game started from a saved world.
 - `launch.cmd` starts Flora Controller only.
 - Built against Space Engineers 2 4.1.1.97 (Steam). A game update can break it.
