@@ -39,7 +39,7 @@ It starts clearing at once.
 
 Open the block's terminal and select the Flora Controller in the list. The FLORA CONTROLLER box has:
 
-<img src="images/settings.webp" alt="The Flora Controller box with Clearing, Clear and Distance" width="600">
+<img src="images/settings.webp" alt="The Flora Controller settings box" width="600">
 
 | Setting | Choices | New block |
 |---|---|---|
@@ -68,7 +68,11 @@ The distance is measured outwards from the block or structure, on every side. A 
 
 ### From above
 
-Switch **Overhead View** ON and you see the net from straight above the block, about 2 seconds later for new ground. The camera stays
+<img src="images/overhead.webp" alt="Overhead View on a structure" width="600">
+
+Overhead View opened on a structure: its range and the ranges of two nearby blocks.
+
+Switch **Overhead View** ON and you see the net from straight above the block, in about a second. The camera stays
 at one fixed height, 300 m above the block (higher for a wide or tall structure). The top of the screen is the way you were facing.
 
 - The bar at the bottom sets the distance: slide, use - and +, or type the exact number and press Enter. The net follows at
