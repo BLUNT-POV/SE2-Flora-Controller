@@ -2,12 +2,13 @@
 
 Space Engineers 2 prototype plugin (`SE2FloraController.dll`) that adds one block, the Flora Controller.
 
-It removes Solid flora (trees, plants, rocks, boulders) and Soft flora (bushes, ferns, flowers and tall grass) from your structure or a terrain area up to 250 m. The range is adjustable and can be reduced, or the block turned off or removed, to return the flora to the area (after you save and reload).
+It removes Solid flora (trees, plants, rocks, boulders) and Soft flora (bushes, ferns, flowers and tall grass) from your structure or a terrain area up to 125 m. The range is adjustable and can be reduced, or the block turned off or removed, to return the flora to the area (after you save and reload).
 
 It can be placed by itself to clear a specified range and does not require power. Or, if placed on a structure it will clear around the entire building to the set range.
 
-- **Works by itself:** place the block and it starts clearing at once, 5 m around.
-- **You set how far:** 1 to 250 m.
+- **Works by itself:** place the block and it starts clearing at once, 20 m around.
+- **You set how far:** 1 to 125 m.
+- **You see how far:** switch Show Range ON and a light blue net on the ground shows the area.
 - **You set what goes:** solid flora, soft flora, or both.
 - **It can be undone:** what the block no longer covers is back after you save and reload.
 - **The ground is never changed.**
@@ -42,21 +43,51 @@ Open the block's terminal and select the Flora Controller in the list. The FLORA
 
 | Setting | Choices | New block |
 |---|---|---|
-| **Clearing** | Off, On | On |
-| **Clear** | **Solid:** trees, rocks and boulders. **Soft:** bushes, ferns, flowers and tall grass. **Both** | Solid |
-| **Distance** | 1 to 250 m | 5 m |
+| **Activate / De-Activate** | Clears, or stops clearing | Activate |
+| **Remove Flora Type** | **Solid:** trees, rocks and boulders. **Soft:** bushes, ferns, flowers and tall grass. **Both** | Solid |
+| **Distance** | 1 to 125 m: slide, use - and +, or type a number and press Enter | 20 m |
+| **Show Range** | ON / OFF: a blue net on the ground shows how far it reaches | OFF |
+| **Overhead View** | ON / OFF: the whole net from straight above, where you can also set the distance | OFF |
 
-The box also shows how many plants were removed since loading, and how many come back after you save and reload.
+The box also shows how many plants this block keeps cleared, and how many it let go that come back after you save and reload.
+
+## The range net
+
+Switch **Show Range** ON and a blue net lies over the ground the block covers, with a thick dark blue line where the range
+ends. It follows the terrain and moves with the slider; clearing starts when you let go. It shows also when the block is De-Activated,
+so you can set the distance first.
+
+The distance is measured outwards from the block or structure, on every side. A block by itself at 125 m covers 250 m across.
+
+- It stays after you close the terminal, so you can walk or fly along the edge. It is off again after loading a world. Only
+  you see it.
+- It is round for a block by itself, and follows the outline of the structure for a block on one.
+- Blocks whose areas touch get one net and one border around all of them.
+- A plant on the line can still be cleared: its whole width counts.
+- No net on ships, and none away from a planet.
+
+### From above
+
+Switch **Overhead View** ON and you see the net from straight above the block, about 2 seconds later for new ground. The camera stays
+at one fixed height, 300 m above the block (higher for a wide or tall structure). The top of the screen is the way you were facing.
+
+- The bar at the bottom sets the distance: slide, use - and +, or type the exact number and press Enter. The net follows at
+  once; clearing starts when you let go.
+- **Esc**, or the **ESC** button in the bar, returns to the settings. You cannot move, build or use tools until then.
+- Only the net, the border and the bar are on the screen. Your HUD is back as it was when you leave.
+- Other Flora Controllers whose area touches this one are part of the net, also when their Show Range is OFF.
+- The net shows through the trees here. If Show Range was OFF, the net goes away again when you go back.
+- The camera does not move: no flying, zooming or turning.
 
 ## Took too much away?
 
-Reduce the distance, go from Both to Solid or Soft, switch the block Off or remove it. Then **save and reload**: what the block
+Reduce the distance, go from Both to Solid or Soft, De-Activate the block or remove it. Then **save and reload**: what the block
 no longer covers is back.
 
 - A plant never comes back where a vehicle, structure or player is. It waits until you save with the spot free, and returns on
   the next load.
 - Boulders of 32 m or more only come back if you do this before reloading the world. After that they stay gone.
-- Trees you felled by hand stay down.
+- Only what the block cleared comes back. Trees and rocks destroyed any other way, such as by driving or crashing into them, stay gone.
 
 ## Good to know
 
@@ -74,8 +105,16 @@ None. Everything is in the terminal.
 ## Known limits
 
 - Prototype: single player only. Everyone who plays the world needs the plugin.
-- Not tested in game yet: boulders of 32 m or more, trees felled by hand, ships joined by a merge block or connector, survival, and a new
-  game started from a saved world.
+- **Multiplayer has not been tested.** The test to do:
+  - The server or host runs the plugin, and every player who joins has it loaded too.
+  - The builder and their faction can open the block and change its settings, the same as the host. It is not an admin block.
+  - After the server's maintenance save and restart, every block clears to the range set on it, and what it no longer covers is back.
+  - The settings go through the server the same way as those of the game's own blocks. The counts in the box (cleared, coming back) show only for the host.
+- In the view from above, a player who joined someone else's game can look at other distances, but not set them.
+- The range net knows dug and filled ground only close by, where the game has it loaded, and only on the PC that runs the world.
+  Elsewhere it follows the natural ground.
+- Not tested in game yet: the view from above, clearing boulders of 32 m or more, ships joined by a merge block or connector, building the block in
+  survival, and starting a new game from a saved world.
 - `launch.cmd` starts Flora Controller only.
 - Built against Space Engineers 2 4.1.1.97 (Steam). A game update can break it.
 

@@ -37,6 +37,7 @@ internal static class Clearing
 
     private sealed class PanelState
     {
+        public required FunctionalBlockComponent Block;
         public ClearSettings Settings;
         public string Signature = "";
         public Zone? Zone;
@@ -59,7 +60,9 @@ internal static class Clearing
     private static bool _stepping, _stopped;
     private static Session? _session, _deadServer;
     private static readonly HashSet<FloraItemId> _wiped = new();
-    private static int _loggedReturning, _adoptedWaiting;
+    private static int _adoptedWaiting;
+    private static string _loggedLists = "";
+    private static readonly HashSet<FunctionalBlockComponent> _blocks = new();   // every Flora Controller in the world, also when Off
     private static bool _waiting;   // the loaded world has plants that wait for their spot to be free
     private static readonly HashSet<PlanetFloraServerComponent> _searched = new();
     private static long _lastWork;
@@ -71,16 +74,16 @@ internal static class Clearing
     }
 
     /// <summary>Harmony prefix: Exit to Windows. Never touch the world again.</summary>
-    public static void OnExitGame() { _stopped = true; Reset(); }
+    public static void OnExitGame() { _stopped = true; Reset(); RangePreview.Stop(); TopView.Stop(); }
 
     /// <summary>Harmony prefix: the world is about to be destroyed.</summary>
-    public static void OnUnloadAllScenes() { _deadServer = Sessions.Server; Reset(); }
+    public static void OnUnloadAllScenes() { _deadServer = Sessions.Server; Reset(); RangePreview.Stop(); TopView.Stop(); }
 
     private static void Reset()
     {
         _panels.Clear(); _known.Clear(); _active = []; _swept.Clear(); _queue.Clear();
         _current = null; _nextIndex = 0; _loggedCleared = 0; _session = null; _skippedBoulders.Clear();
-        _loggedReturning = 0; _adoptedWaiting = 0; _waiting = false; _searched.Clear();
+        _loggedLists = ""; _blocks.Clear(); _adoptedWaiting = 0; _waiting = false; _searched.Clear();
         lock (_wiped) _wiped.Clear();
     }
 
@@ -114,6 +117,7 @@ internal static class Clearing
             {
                 _loggedCleared = total;
                 Log.Write($"Cleared so far: {total} flora, {_active.Sum(p => p.Boulders)} big boulders.");
+                LogLists();
             }
         }
         if (!_stepping && HasWork)
@@ -145,16 +149,19 @@ internal static class Clearing
         foreach (PanelState p in _panels.Values)
             p.Seen = false;
         bool changed = false;
+        int before = _blocks.Count;
+        _blocks.Clear();
         foreach (Entity e in server.GetEntitiesOfType<FunctionalBlockComponent>())
         {
             FunctionalBlockComponent? block = e.TryGet<FunctionalBlockComponent>();
             if (block == null || block.Definition.Guid != BlockPack.BlockId)
                 continue;
+            _blocks.Add(block);
             ClearSettings settings = SettingsOf(block);
             if (!settings.On)
                 continue;
             if (!_panels.TryGetValue(block, out PanelState? state))
-                _panels[block] = state = new PanelState();
+                _panels[block] = state = new PanelState { Block = block };
             state.Seen = true;
             changed |= UpdateZone(block, state, settings);
         }
@@ -165,7 +172,11 @@ internal static class Clearing
             Log.Write("A Flora Controller was switched off or removed.");
         }
         if (!changed)
+        {
+            if (_blocks.Count < before)
+                CountReturning();   // a block that was Off is gone: its plants are on nobody's list now
             return;
+        }
         _active = _panels.Values.Where(p => p.Zone != null).ToArray();
         CountReturning();
         _version++;
@@ -176,13 +187,23 @@ internal static class Clearing
     private static void CountReturning()
     {
         GiveBack.ZonesChanged(
-            s => _active.Any(p => p.Zone!.Takes(s.Solid) && p.Zone!.MayTouch(s.Center, s.Half.Length()) && p.Zone!.Contains(s.Center, s.Half, p.Zone.Distance)),
+            (block, s) => _panels.TryGetValue((FunctionalBlockComponent)block, out PanelState? p) && p.Zone is { } z
+                && z.Takes(s.Solid) && z.MayTouch(s.Center, s.Half.Length()) && z.Contains(s.Center, s.Half, z.Distance),
+            _active.Select(p => p.Block).ToArray(),
+            block => _blocks.Contains((FunctionalBlockComponent)block),
             c => _active.Any(p => p.Zone!.Solid && p.Zone.Contains(c, Vector3.Zero, p.Zone.Distance)));
-        if (GiveBack.Returning != _loggedReturning)
-        {
-            _loggedReturning = GiveBack.Returning;
-            Log.Write($"No block covers {_loggedReturning} cleared plants any more: they come back after save and reload, each once nothing stands on its spot.");
-        }
+        LogLists();
+    }
+
+    private static void LogLists()
+    {
+        var parts = _blocks.Select(b => (Block: b, Counts: GiveBack.CountsOf(b))).Where(x => x.Counts != default)
+            .Select(x => $"block on '{x.Block.Entity.Get<CubeBlockComponent>().Grid.DisplayName}' ({(_known.GetValueOrDefault(x.Block) is { On: true } s ? $"{s.Distance} m" : "Off")}): {x.Counts.Cleared} cleared, {x.Counts.Returning} coming back").ToList();
+        string text = string.Join("; ", parts.Append($"no block: {GiveBack.Ownerless}"));
+        if (text == _loggedLists)
+            return;
+        _loggedLists = text;
+        Log.Write($"Lists: {text}.");
     }
 
     private static readonly Dictionary<FunctionalBlockComponent, ClearSettings> _known = new();
@@ -198,6 +219,8 @@ internal static class Clearing
             settings = _known.GetValueOrDefault(block, ClearSettings.Default);
             block.DisplayName = settings.WriteTo(block.DisplayName.RawText);
         }
+        if (_known.TryGetValue(block, out ClearSettings before) && before != settings)
+            Log.Write($"Block set: {settings}.");
         _known[block] = settings;
         return settings;
     }
@@ -249,6 +272,17 @@ internal static class Clearing
         };
         Log.Write($"Zone on '{grid.DisplayName}': {blocks.Count} blocks, {cells.Length} boxes, {settings.Distance} m, {(!settings.Solid ? "soft flora only" : settings.Soft ? "solid and soft flora" : "solid flora only")}.");
         return true;
+    }
+
+    /// <summary>From the slider in the view from above. World step, on the PC that runs the world.</summary>
+    internal static void SetDistance(Entity entity, int metres)
+    {
+        if (Sessions.Server == null || entity.TryGet<FunctionalBlockComponent>() is not { } block || SettingsOf(block) is var now && now.Distance == metres)
+            return;
+        ClearSettings settings = now with { Distance = metres };
+        block.DisplayName = settings.WriteTo(block.DisplayName.RawText);
+        _known[block] = settings;
+        Log.Write($"Distance set from above: {metres} m.");
     }
 
     internal static (Vector3, Vector3) Metres(CubeBlockComponent b)
@@ -384,7 +418,7 @@ internal static class Clearing
             bool Covers(Zone z) => z.Contains(box.Center, half, z.Distance) && (z.Solid && z.Soft || z.Takes(Solid()));
             if (waits)
             {
-                GiveBack.Add(flora, id, new GiveBack.Spot(box.Center, half, Solid()));
+                GiveBack.Add(flora, id, new GiveBack.Spot(box.Center, half, Solid()), null);
                 _adoptedWaiting++;
                 return;
             }
@@ -393,7 +427,7 @@ internal static class Clearing
                 if (destroyed && !p.Settings.Old || !Covers(p.Zone!))
                     continue;
                 // Listed before it is destroyed: a save in between must not count it as someone else's.
-                GiveBack.Add(flora, id, new GiveBack.Spot(box.Center, half, Solid()));
+                GiveBack.Add(flora, id, new GiveBack.Spot(box.Center, half, Solid()), p.Block);
                 if (destroyed)
                 {
                     p.Adopted++;
@@ -533,27 +567,16 @@ internal static class Clearing
         if (block == null || block.Definition.Guid != BlockPack.BlockId)
             return default;
         ClearSettings settings = SettingsOf(block);
+        GiveBack.Counts counts = GiveBack.CountsOf(block);
+        string returning = counts.Returning > 0 ? $" Coming back after save and reload: {counts.Returning}." : "";
         if (!settings.On)
-            return new(true, settings, "Off. Nothing is cleared." + Returning());
+            return new(true, settings, "De-Activated. Nothing is cleared." + returning);
         if (!_panels.TryGetValue(block, out PanelState? state))
             return new(true, settings, "Starting...");
         if (state.Problem.Length > 0)
             return new(true, settings, state.Problem);
         string busy = _queue.Count > 0 || _current != null ? "Clearing... " : "Keeping this area clear. ";
-        return new(true, settings, $"{busy}Removed since loading: {state.Cleared}" + (state.Boulders > 0 ? $" + {state.Boulders} big boulders." : ".")
-            + Returning());
-
-        static string Returning() => GiveBack.Returning > 0 ? $" Coming back after save and reload: {GiveBack.Returning}." : "";
-    }
-
-    public static void Write(EntityId id, ClearSettings settings)
-    {
-        FunctionalBlockComponent? block = Find(id)?.TryGet<FunctionalBlockComponent>();
-        if (block == null || block.Definition.Guid != BlockPack.BlockId)
-            return;
-        settings = settings with { Old = SettingsOf(block).Old };   // the page may hold a stale mark
-        block.DisplayName = settings.WriteTo(block.DisplayName.RawText);
-        _known[block] = settings;
-        Log.Write($"Block set: {settings}.");
+        return new(true, settings, $"{busy}Cleared by this block: {counts.Cleared}" + (state.Boulders > 0 ? $" + {state.Boulders} big boulders." : ".")
+            + returning);
     }
 }

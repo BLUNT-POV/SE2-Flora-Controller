@@ -6,7 +6,7 @@ namespace SE2FloraController.Game;
 [FeatureDeclarations]
 internal static class Hooks
 {
-    public static Feature Main = null!, Debris = null!, Boulders = null!, Panel = null!, Undo = null!;
+    public static Feature Main = null!, Debris = null!, Boulders = null!, Panel = null!, Undo = null!, Range = null!, Above = null!;
 
     public static void Declare()
     {
@@ -43,6 +43,22 @@ internal static class Hooks
             f.Postfix("Keen.VRage.Voxels.Components.Flora.PlanetFloraServerComponent", "Serialize", typeof(GiveBack), nameof(GiveBack.SaveFloraPostfix));
             f.Postfix("Keen.VRage.Voxels.Components.PlanetEnvironmentServerComponent", "Serialize", typeof(GiveBack), nameof(GiveBack.SaveBouldersPostfix));
         }, Main);
+
+        Range = Feature.Define("Range net on the ground", f =>
+        {
+            f.Postfix("Keen.VRage.DCS.Scenes.Scene", "Tick", typeof(RangePreview), nameof(RangePreview.ScenePostfix));
+            f.Postfix("Keen.Game2.Client.GameSystems.UI3D.UI3DSessionComponent", "UpdateTransform", typeof(RangePreview), nameof(RangePreview.DrawPostfix));
+        }, Main);
+
+        Above = Feature.Define("Net from above", f =>
+        {
+            const string camera = "Keen.Game2.Client.GameSystems.CameraSystems.CameraComponent";
+            f.NeedMethod(camera, "SetTransformOverride");
+            f.NeedMethod(camera, "SetNextTransitionNonSmooth");
+            f.NeedMethod("Keen.Game2.Client.UI.InGame.SessionInGameUISessionComponent", "CloseTerminalScreen");
+            f.NeedMethod("Keen.Game2.Client.UI.Library.SharedUIComponent", "CreateScreen");
+            f.NeedType("Keen.VRage.UI.Screens.ScreenView");
+        }, Range);
 
         Panel = Feature.Define("Settings in the terminal", f =>
         {

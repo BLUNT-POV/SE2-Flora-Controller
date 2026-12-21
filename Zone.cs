@@ -45,6 +45,22 @@ internal sealed class Zone
         return false;
     }
 
+    public Vector3 ToGrid(Vector3D world) => Inverse * (Vector3)(world - Origin);
+
+    /// <summary>Metres from a point (grid space) to the structure: the same measure as Contains.</summary>
+    public float DistanceTo(Vector3 c)
+    {
+        float best = float.MaxValue;
+        foreach (ref readonly Cell cell in Cells.AsSpan())
+        {
+            float dx = MathF.Max(0, MathF.Abs(c.X - cell.Center.X) - cell.Half.X);
+            float dy = MathF.Max(0, MathF.Abs(c.Y - cell.Center.Y) - cell.Half.Y);
+            float dz = MathF.Max(0, MathF.Abs(c.Z - cell.Center.Z) - cell.Half.Z);
+            best = MathF.Min(best, dx * dx + dy * dy + dz * dz);
+        }
+        return MathF.Sqrt(best);
+    }
+
     /// <summary>
     /// Covers the blocks with coarse cells and fills the gaps between two occupied cells in a
     /// straight line, so the inside of a hangar and the opening of a gate count as structure.

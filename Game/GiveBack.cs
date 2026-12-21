@@ -14,6 +14,8 @@ namespace SE2FloraController.Game;
 /// block gone) is simply back. Plants destroyed by anyone else stay on the game's list.
 /// A plant whose spot is taken (vehicle, structure, player) waits: it stays on the game's list, next
 /// to a marker that says it is ours, and goes back at the first save that finds the spot free.
+/// Every plant is on the list of one block: the one that covers it. A block that no longer covers it
+/// keeps it as "coming back"; when the block is gone, the plant is on nobody's list and simply returns.
 /// The running world is left alone: changing it live would leave trees that are solid but invisible.
 /// </summary>
 internal static class GiveBack
@@ -22,6 +24,16 @@ internal static class GiveBack
 
     /// <summary>Where a cleared plant stood, to see whether a zone still covers it.</summary>
     public readonly record struct Spot(Vector3D Center, Vector3 Half, bool Solid);
+
+    private sealed class Plant
+    {
+        public required Spot Spot;
+        public object? Block;      // whose list it is on; null: no block's (that block is gone, or it waited through a reload)
+        public bool Covered;
+    }
+
+    /// <summary>One block's list: plants it keeps away, and plants it let go that come back on the next load.</summary>
+    public readonly record struct Counts(int Cleared, int Returning);
 
     /// <summary>
     /// The marker of a waiting plant: the same sector with a negative number. The game counts its
@@ -58,16 +70,22 @@ internal static class GiveBack
     }
 
     private static readonly object _lock = new();   // saving may run on another thread
-    private static readonly Dictionary<PlanetFloraServerComponent, Dictionary<FloraItemId, Spot>> _plants = new();
+    private static readonly Dictionary<PlanetFloraServerComponent, Dictionary<FloraItemId, Plant>> _plants = new();
+    private static readonly Dictionary<object, Counts> _counts = new();
     private static readonly List<Boulder> _boulders = new();
 
-    /// <summary>How many cleared plants no block covers any more.</summary>
-    public static int Returning { get; private set; }
+    public static Counts CountsOf(object block)
+    {
+        lock (_lock) return _counts.GetValueOrDefault(block);
+    }
+
+    /// <summary>Cleared plants on no block's list.</summary>
+    public static int Ownerless { get; private set; }
 
     /// <summary>Only when another world starts: the old one may still be saving while it closes.</summary>
     public static void Reset()
     {
-        lock (_lock) { _plants.Clear(); _boulders.Clear(); Returning = 0; _any = false; Obstacles.Reset(); }
+        lock (_lock) { _plants.Clear(); _boulders.Clear(); _counts.Clear(); Ownerless = 0; _any = false; Obstacles.Reset(); }
     }
 
     public static bool Has(PlanetFloraServerComponent flora, FloraItemId id)
@@ -75,17 +93,31 @@ internal static class GiveBack
         lock (_lock) return _plants.TryGetValue(flora, out var list) && list.ContainsKey(id);
     }
 
-    public static void Add(PlanetFloraServerComponent flora, FloraItemId id, Spot spot)
+    /// <param name="block">The block that cleared it; null for a plant that waited through a reload (the next ZonesChanged finds its block).</param>
+    public static void Add(PlanetFloraServerComponent flora, FloraItemId id, Spot spot, object? block)
     {
         lock (_lock)
         {
             if (!_plants.TryGetValue(flora, out var list))
                 _plants[flora] = list = new();
-            list[id] = spot;
+            if (list.TryGetValue(id, out Plant? before))
+                Count(before, -1);
+            Count(list[id] = new Plant { Spot = spot, Block = block, Covered = block != null }, 1);
             _low = _any ? Vector3D.Min(_low, spot.Center) : spot.Center;
             _high = _any ? Vector3D.Max(_high, spot.Center) : spot.Center;
             _any = true;
         }
+    }
+
+    private static void Count(Plant p, int n)
+    {
+        if (p.Block == null)
+        {
+            Ownerless += n;
+            return;
+        }
+        Counts c = _counts.GetValueOrDefault(p.Block);
+        _counts[p.Block] = p.Covered ? c with { Cleared = c.Cleared + n } : c with { Returning = c.Returning + n };
     }
 
     public static void BoulderRemoved(PlanetEnvironmentServerComponent environment, object id, Vector3D center)
@@ -94,14 +126,27 @@ internal static class GiveBack
     }
 
     /// <summary>
-    /// The zones changed. Big boulders, unlike plants, stay deleted while a block covers them: on a
+    /// The zones changed: puts every plant on the right list. It stays with its block while that covers it,
+    /// else it moves to another block that does, else it comes back. Big boulders, unlike plants, stay deleted while a block covers them: on a
     /// load they would stand in whatever was built or parked there.
     /// </summary>
-    public static void ZonesChanged(Func<Spot, bool> plantCovered, Func<Vector3D, bool> boulderCovered)
+    /// <param name="covers">Does this block cover the spot?</param>
+    /// <param name="active">The blocks that are clearing now.</param>
+    /// <param name="exists">Is this block still in the world, switched on or not?</param>
+    public static void ZonesChanged(Func<object, Spot, bool> covers, IReadOnlyList<object> active, Func<object, bool> exists, Func<Vector3D, bool> boulderCovered)
     {
         lock (_lock)
         {
-            Returning = _plants.Values.Sum(list => list.Values.Count(s => !plantCovered(s)));
+            _counts.Clear();
+            Ownerless = 0;
+            foreach (var list in _plants.Values)
+                foreach (Plant p in list.Values)
+                {
+                    object? block = p.Block != null && covers(p.Block, p.Spot) ? p.Block : active.FirstOrDefault(b => covers(b, p.Spot));
+                    p.Covered = block != null;
+                    p.Block = block ?? (p.Block != null && exists(p.Block) ? p.Block : null);
+                    Count(p, 1);
+                }
             foreach (Boulder b in _boulders)
                 b.Return = !boulderCovered(b.Center);
         }
@@ -115,8 +160,8 @@ internal static class GiveBack
             if (!_plants.TryGetValue(__instance, out var list) || list.Count == 0 || DestroyedItems!.GetValue(ob) is not HashSet<FloraItemId> saved)
                 return;
             int waiting = 0;
-            foreach (var (id, spot) in list)
-                if (Obstacles.At(spot))
+            foreach (var (id, plant) in list)
+                if (Obstacles.At(plant.Spot))
                 {
                     saved.Add(id);
                     saved.Add(Marker(id));
@@ -127,7 +172,7 @@ internal static class GiveBack
                     saved.Remove(id);
                     saved.Remove(Marker(id));
                 }
-            Log.Write($"World saved: {list.Count} plants cleared by a block ({Returning} covered by no block now): {list.Count - waiting} left off the destroyed list, {waiting} wait because something stands there. Others on the list: {saved.Count(i => i.ItemId >= 0) - waiting}.");
+            Log.Write($"World saved: {list.Count} plants cleared by a block ({list.Values.Count(p => !p.Covered)} covered by no block now): {list.Count - waiting} left off the destroyed list, {waiting} wait because something stands there. Others on the list: {saved.Count(i => i.ItemId >= 0) - waiting}.");
         }
     }
 
