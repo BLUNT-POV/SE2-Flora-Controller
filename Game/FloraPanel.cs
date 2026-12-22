@@ -281,7 +281,7 @@ internal static class FloraPanel
             if (Hooks.Above.On)
             {
                 ui.Details.Children.Add(Row(Caption("Overhead View"), ui.Above));
-                ui.Details.Children.Add(Note("When you press Overhead View you see the net view. Use the slider or type in the exact value for the range of coverage. Press Esc to return to the settings."));
+                ui.Details.Children.Add(Note("When you press Overhead View you see the range from above. Use the slider or type in the exact value for the range of coverage. Press Esc to return to the settings."));
             }
         }
 
