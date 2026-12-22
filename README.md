@@ -69,9 +69,9 @@ The distance is measured outwards from the block or structure, on every side. A 
 
 ### From above
 
-<img src="images/overhead.webp" alt="Overhead View on a structure" width="600">
+<img src="images/overhead-before.webp" alt="Overhead View before clearing: forest inside the ring" width="400"> <img src="images/overhead-after.webp" alt="Overhead View after clearing at 125 m: the ring is clear" width="400">
 
-Overhead View opened on a structure: its range and the ranges of two nearby blocks.
+A block by itself at 125 m, before and after clearing: the dark blue ring is the range edge, the small net in the middle is where the block stands.
 
 Switch **Overhead View** ON and you see the net from straight above the block, in about a second. The camera stays
 at one fixed height, 300 m above the block (higher for a wide or tall structure). The top of the screen is the way you were facing.
@@ -86,8 +86,10 @@ at one fixed height, 300 m above the block (higher for a wide or tall structure)
 
 ## Took too much away?
 
-Reduce the distance, go from Both to Solid or Soft, De-Activate the block or remove it. Then **save and reload**: what the block
-no longer covers is back.
+Slide the distance down (or go from Both to Solid or Soft, De-Activate the block or remove it), then **save and reload**: what
+the block no longer covers is back. Below: 125 m reduced to 20 m; the box counts what comes back.
+
+<img src="images/undo-settings.webp" alt="Settings box after reducing to 20 m: coming back after save and reload" width="400"> <img src="images/undo-overhead.webp" alt="Overhead View at 20 m after save and reload: the forest is back outside the ring" width="400">
 
 - A plant never comes back where a vehicle, structure or player is. It waits until you save with the spot free, and returns on
   the next load.
@@ -97,11 +99,10 @@ no longer covers is back.
 ## Good to know
 
 - The block clears its area again each time the world loads, so plants may show for a few seconds.
-- It works only on structures fixed in place, never on ships.
-- Boulders of 32 m or more are removed too, also when the structure touches them: a new game puts boulders in new places anyway.
-- The settings are stored as invisible characters in the block's name, so they travel with the world.
+- Place it on the ground or on a structure. It will clear the area or the area around the structure. Does not work on vehicles.
+- The settings are stored in the block, so they will be included in the shared world for those with the plugin installed.
 - **Without the plugin** the world still loads: the block is gone and the cleared plants are back. Saving there removes the
-  block for good. Worlds saved with an older version of the plugin must be loaded and saved once with this one first.
+  block for good.
 
 ## Keys
 
