@@ -82,7 +82,7 @@ internal static class Clearing
     private static void Reset()
     {
         _panels.Clear(); _known.Clear(); _active = []; _swept.Clear(); _queue.Clear();
-        _current = null; _nextIndex = 0; _loggedCleared = 0; _session = null; _skippedBoulders.Clear();
+        _current = null; _nextIndex = 0; _loggedCleared = 0; _session = null;
         _loggedLists = ""; _blocks.Clear(); _adoptedWaiting = 0; _waiting = false; _searched.Clear();
         lock (_wiped) _wiped.Clear();
     }
@@ -508,12 +508,10 @@ internal static class Clearing
 
     // ------------------------------------------------------------ big boulders
 
-    private static readonly HashSet<Entity> _skippedBoulders = new();
-
     /// <summary>
     /// The largest boulders (32 m and up) are not flora but small voxel bodies of their own. One is
-    /// removed when its middle is inside a zone. A boulder the structure touches stays: the base
-    /// may be standing on it.
+    /// removed when its middle is inside a zone, also when the structure touches it: a new game
+    /// re-rolls where boulders are, so keeping one never keeps the one the builder saw.
     /// </summary>
     private static void RemoveBoulders(Session server)
     {
@@ -529,12 +527,6 @@ internal static class Clearing
             {
                 if (!p.Zone!.Solid || !p.Zone.MayTouch(center, 0) || !p.Zone.Contains(center, Vector3.Zero, p.Zone.Distance))
                     continue;
-                if (p.Zone.Contains(center, new Vector3(size * 0.5f), 0))
-                {
-                    if (_skippedBoulders.Add(e))
-                        Log.Write($"Kept a {size:F0} m boulder: the structure touches it.");
-                    break;
-                }
                 (hits ??= new()).Add((e, boulder, p, size, center));
                 break;
             }

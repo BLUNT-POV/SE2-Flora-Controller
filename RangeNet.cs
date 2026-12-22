@@ -323,9 +323,11 @@ internal sealed class RangeField
         foreach (Zone z in used.Select(i => _zones[i]).Where(z => z.BoundRadius < 5))
             if (On(z.BoundCenter) is var (y, x) && y >= 1 && x >= 1 && y < Side - 1 && x < Side - 1 && Between(H, y, x) is var middle && !float.IsNaN(middle))
                 middles.Add(new(y, x, middle));
+        var mids = new HashSet<int>();   // where the blocks are: only the net around them is drawn
         if (used.Count == 1)
             foreach (Spot p in middles)
             {
+                mids.Add(at.Count);
                 at.Add(p);
                 ring.Add(1);
             }
@@ -340,6 +342,7 @@ internal sealed class RangeField
             foreach (Spot p in middles.Where(Free))
             {
                 Put(p);
+                mids.Add(at.Count);
                 at.Add(p);
                 ring.Add(1);
             }
@@ -366,10 +369,26 @@ internal sealed class RangeField
         }
 
         var lines = new List<Vector3D>();
-        if (at.Count < 3)
+        if (at.Count < 3 || mids.Count == 0)
             return lines;
-        foreach (var (a, b) in Triangles.Edges(at.ConvertAll(p => (X: (double)p.R * Cell, Y: (double)p.C * Cell))))
+        // Only a small patch where each block stands (user 2026-12-22: "where is that block" helper, the
+        // rest of the net was noise): the triangle the block splits, and the triangles around it.
+        var edges = Triangles.Edges(at.ConvertAll(p => (X: (double)p.R * Cell, Y: (double)p.C * Cell))).ToList();
+        var corners = new HashSet<int>(mids);
+        var next = new Dictionary<int, HashSet<int>>();
+        foreach (var (a, b) in edges)
         {
+            if (mids.Contains(a)) corners.Add(b);
+            else if (mids.Contains(b)) corners.Add(a);
+            (next.TryGetValue(a, out var na) ? na : next[a] = new()).Add(b);
+            (next.TryGetValue(b, out var nb) ? nb : next[b] = new()).Add(a);
+        }
+        foreach (var (a, b) in edges)
+        {
+            // Spokes from the split triangle's corners, and the outer side of each triangle around
+            // a corner (both ends next to the same corner), which closes the ring of triangles.
+            if (!corners.Contains(a) && !corners.Contains(b) && !next[a].Any(c => corners.Contains(c) && !mids.Contains(c) && next[b].Contains(c)))
+                continue;
             Spot p = at[a], q = at[b];
             float dr = (p.R - q.R) * Cell, dc = (p.C - q.C) * Cell;
             if (dr * dr + dc * dc > 2.2f * 2.2f * s * s)

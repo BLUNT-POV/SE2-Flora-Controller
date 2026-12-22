@@ -6,9 +6,9 @@ It removes Solid flora (trees, plants, rocks, boulders) and Soft flora (bushes, 
 
 It can be placed by itself to clear a specified range and does not require power. Or, if placed on a structure it will clear around the entire building to the set range.
 
-- **Works by itself:** place the block and it starts clearing at once, 20 m around.
+- **Works by itself:** place the block, check the range, press Activate: it clears 20 m around.
 - **You set how far:** 1 to 125 m.
-- **You see how far:** switch Show Range ON and a light blue net on the ground shows the area.
+- **You see how far:** switch Show Range ON and a dark blue ring on the ground shows where the range ends.
 - **You set what goes:** solid flora, soft flora, or both.
 - **It can be undone:** what the block no longer covers is back after you save and reload.
 - **The ground is never changed.**
@@ -43,18 +43,19 @@ Open the block's terminal and select the Flora Controller in the list. The FLORA
 
 | Setting | Choices | New block |
 |---|---|---|
-| **Activate / De-Activate** | Clears, or stops clearing | Activate |
+| **Activate / De-Activate** | Clears, or stops clearing | De-Activate: check the range first, then press Activate |
 | **Remove Flora Type** | **Solid:** trees, rocks and boulders. **Soft:** bushes, ferns, flowers and tall grass. **Both** | Solid |
 | **Distance** | 1 to 125 m: slide, use - and +, or type a number and press Enter | 20 m |
-| **Show Range** | ON / OFF: a blue net on the ground shows how far it reaches | OFF |
-| **Overhead View** | ON / OFF: the whole net from straight above, where you can also set the distance | OFF |
+| **Show Range** | ON / OFF: a ring on the ground shows how far it reaches | OFF |
+| **GPS** | OFF / ON, right of Activate: the block shows as a marker on your HUD (the game's own Show on HUD switch) | OFF |
+| **Overhead View** | ON / OFF: the whole range from straight above, where you can also set the distance | OFF |
 
 The box also shows how many plants this block keeps cleared, and how many it let go that come back after you save and reload.
 
-## The range net
+## The range ring
 
-Switch **Show Range** ON and a blue net lies over the ground the block covers, with a thick dark blue line where the range
-ends. It follows the terrain and moves with the slider; clearing starts when you let go. It shows also when the block is De-Activated,
+Switch **Show Range** ON and a thick dark blue ring lies on the ground where the range ends, plus a small patch of blue net
+where a block by itself stands, so you can find it. It follows the terrain and moves with the slider; clearing starts when you let go. It shows also when the block is De-Activated,
 so you can set the distance first.
 
 The distance is measured outwards from the block or structure, on every side. A block by itself at 125 m covers 250 m across.
@@ -97,7 +98,7 @@ no longer covers is back.
 
 - The block clears its area again each time the world loads, so plants may show for a few seconds.
 - It works only on structures fixed in place, never on ships.
-- A boulder of 32 m or more that the structure touches is kept: the base may stand on it.
+- Boulders of 32 m or more are removed too, also when the structure touches them: a new game puts boulders in new places anyway.
 - The settings are stored as invisible characters in the block's name, so they travel with the world.
 - **Without the plugin** the world still loads: the block is gone and the cleared plants are back. Saving there removes the
   block for good. Worlds saved with an older version of the plugin must be loaded and saved once with this one first.

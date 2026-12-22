@@ -8,8 +8,9 @@ namespace SE2FloraController;
 internal readonly record struct ClearSettings(bool On, int Distance, bool Solid = true, bool Soft = false, bool Old = false)
 {
     public const int MinDistance = 1, MaxDistance = 125;
-    /// <summary>A freshly placed block clears its whole structure, 20 m around, and leaves soft flora.</summary>
-    public static readonly ClearSettings Default = new(true, 20);
+    /// <summary>A freshly placed block starts De-Activated (20 m, solid flora): nothing is cleared before
+    /// the player has seen the range and pressed Activate.</summary>
+    public static readonly ClearSettings Default = new(false, 20);
 
     // Old: last saved by a version that left cleared plants on the game's destroyed list. Such a block
     // takes over the destroyed plants in its area once (see Clearing), then loses the mark.

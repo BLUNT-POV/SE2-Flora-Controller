@@ -33,7 +33,7 @@ internal static class FloraPanel
     private sealed class Ui
     {
         public StackPanel Root = null!;
-        public Button Off = null!, On = null!, Solid = null!, Soft = null!, Both = null!, Range = null!, Above = null!;
+        public Button Off = null!, On = null!, Solid = null!, Soft = null!, Both = null!, Range = null!, Above = null!, Gps = null!;
         public Border Track = null!, Fill = null!;
         public TextBox Distance = null!;
         public TextBlock Status = null!;
@@ -41,6 +41,7 @@ internal static class FloraPanel
         public object? Elements;
         public EntityId? Block;
         public BlockVisualsBlockDetailModel? Page;   // this player's copy of the block's name
+        public FunctionalBlockDetailModel? Hud;     // the game's own Show on HUD switch (its page hides it for this block)
         public ClearSettings Settings;
         public bool Dragging;
         public BlockVisualsBlockDetailModel? TypingOn;   // the block whose distance is being typed right now
@@ -61,8 +62,9 @@ internal static class FloraPanel
         BlockVisualsBlockDetailModel? page = inspectables.OfType<BlockVisualsBlockDetailModel>().FirstOrDefault();
         if (page?.BlockDefinition?.Guid != BlockPack.BlockId)
             page = null;
+        FunctionalBlockDetailModel? hud = page == null ? null : inspectables.OfType<FunctionalBlockDetailModel>().FirstOrDefault();
         // Let the view bind first, then find it (retry once if the screen isn't built yet).
-        Dispatcher.UIThread.Post(() => Hooks.Panel.Run(() => Update(elements, page, retry: true)), DispatcherPriority.Background);
+        Dispatcher.UIThread.Post(() => Hooks.Panel.Run(() => Update(elements, page, hud, retry: true)), DispatcherPriority.Background);
     }
 
     private static EntityId? SelectedBlock()
@@ -73,13 +75,13 @@ internal static class FloraPanel
         return blocks[0].Model.EntityId;
     }
 
-    private static void Update(object? elements, BlockVisualsBlockDetailModel? page, bool retry)
+    private static void Update(object? elements, BlockVisualsBlockDetailModel? page, FunctionalBlockDetailModel? hud, bool retry)
     {
         ItemsControl? list = FindInspectorList(elements);
         if (list == null)
         {
             if (retry)
-                DispatcherTimer.RunOnce(() => Hooks.Panel.Run(() => Update(elements, page, retry: false)), TimeSpan.FromMilliseconds(250));
+                DispatcherTimer.RunOnce(() => Hooks.Panel.Run(() => Update(elements, page, hud, retry: false)), TimeSpan.FromMilliseconds(250));
             return;
         }
         Ui? ui = GetOrInject(list, elements);
@@ -90,6 +92,7 @@ internal static class FloraPanel
         ui.TypingOn = null;
         ui.Block = page == null ? null : SelectedBlock();
         ui.Page = ui.Block == null ? null : page;
+        ui.Hud = ui.Block == null ? null : hud;
         ui.Root.IsVisible = false;
         ++ui.Turn;
         if (ui.Block is not { } id)
@@ -202,6 +205,7 @@ internal static class FloraPanel
         // One button each, saying how it stands now.
         ui.Range = MakeButton("OFF", () => { if (ui.Block is { } id) ShowRange(ui, !RangePreview.IsOn(id)); });
         ui.Above = MakeButton("OFF", () => ShowFromAbove(ui));
+        ui.Gps = MakeButton("OFF", () => { if (ui.Hud is { } hud) { hud.ShowOnHud = !hud.ShowOnHud; Refresh(ui); } });   // the game sends it to the server
 
         // Own slider: two plain borders, so it does not depend on the game's control styles.
         ui.Fill = new Border { Background = new SolidColorBrush(Color.FromRgb(110, 200, 90)), HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(3) };
@@ -284,7 +288,12 @@ internal static class FloraPanel
         var content = new StackPanel { Orientation = Orientation.Vertical, Spacing = 6 };
         content.Children.Add(new TextBlock { Text = "Flora Controller", FontWeight = FontWeight.Bold, FontSize = 24 });
         content.Children.Add(Note("It can be placed by itself to clear a specified range and does not require power. Or, if placed on a structure it will clear around the entire building to the set range."));
-        content.Children.Add(Row(ui.On, ui.Off));
+        var gps = Row(Caption("GPS", 40), ui.Gps);
+        DockPanel.SetDock(gps, Dock.Right);
+        var top = new DockPanel { LastChildFill = true };
+        top.Children.Add(gps);
+        top.Children.Add(Row(ui.On, ui.Off));
+        content.Children.Add(top);   // Activate / De-Activate on the left, GPS on the right
         content.Children.Add(ui.Details);
         content.Children.Add(ui.Status);
 
@@ -409,6 +418,7 @@ internal static class FloraPanel
         {
             Switch(ui.Range, RangePreview.IsOn(id));
             Switch(ui.Above, TopView.IsOpen);
+            Switch(ui.Gps, ui.Hud?.ShowOnHud == true);
             RangePreview.Select(id, s.Distance);   // follows the slider
         }
         if (ui.TypingOn == null)
