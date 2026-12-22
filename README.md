@@ -19,7 +19,7 @@ It can be placed by itself to clear a specified range and does not require power
 - **You set how far:** 0 to 125 m (0 + Activate gives everything back).
 - **You see how far:** switch Show Preview ON and a dark blue ring on the ground shows where the range ends; the plants that would go vanish live.
 - **You set what goes:** solid flora, soft flora, or both.
-- **It can be undone:** what the block no longer covers is back after you save and reload.
+- **It can be undone:** what the block no longer covers comes back as soon as you press Activate.
 - **The ground is never changed.**
 
 ## Before you run it
@@ -59,7 +59,7 @@ Open the block's terminal and select the Flora Controller in the list. The FLORA
 | **GPS** | OFF / ON, top right of the box: the block shows as a marker on your HUD (the game's own Show on HUD switch) | OFF |
 | **Overhead View** | ON / OFF: the whole range from straight above, where you can also preview the distance and Solid / Soft / Both. Needs Show Preview ON (greyed out without it) | OFF |
 
-The box also shows how many plants this block keeps cleared, and how many it let go that come back after you save and reload.
+The box also shows how many plants this block keeps cleared, and how many wait because a block stands where they grew.
 
 ## The range ring
 
@@ -81,8 +81,7 @@ The distance is measured outwards from the block or structure, on every side. A 
 With **Show Preview** ON (also from Overhead View, which needs it), moving the slider or switching Solid / Soft / Both shows the result at once:
 plants inside the new range vanish, plants the block would give back appear again. Nothing is real until you press **Activate**.
 
-- First step, for testing: the preview changes only the pictures. A plant hidden in the preview still blocks you, and a plant
-  shown again in the preview has nothing to bump into. After Activate, plants the block gives back return on the next load, as before.
+- Hidden plants lose their collision too, and plants shown again are solid: what you see is what you bump into.
 - The preview, ring included, stays while you are inside the ring, also with the terminal closed. Leave the ring and a 30 second countdown
   shows on screen; walk back in and it stops. At 0 everything is back to the last Activated setting.
 - Saves keep only the Activated setting, never a preview. Only you see the preview.
@@ -106,14 +105,15 @@ at one fixed height, 300 m above the block (higher for a wide or tall structure)
 
 ## Took too much away?
 
-Slide the distance down (or go from Both to Solid or Soft, slide to 0, or remove the block), press **Activate**, then **save and reload**: what
-the block no longer covers is back. Below: 125 m reduced to 20 m; the box counts what comes back.
+Slide the distance down (or go from Both to Solid or Soft, slide to 0, or remove the block), press **Activate**: what
+the block no longer covers is back at once. Below: 125 m reduced to 20 m.
 
 <img src="images/undo-settings.webp" alt="Settings box after reducing to 20 m: coming back after save and reload" width="400"> <img src="images/undo-overhead.webp" alt="Overhead View at 20 m after save and reload: the forest is back outside the ring" width="400">
 
-- A plant never comes back where a vehicle, structure or player is. It waits until you save with the spot free, and returns on
-  the next load.
-- Boulders of 32 m or more only come back if you do this before reloading the world. After that they stay gone.
+- A plant does not come back while a station or Flora Controller block stands where it grew. It returns at the first save after the
+  spot is free, on the next load. Vehicles and players never hold a plant back.
+- Boulders of 32 m or more come back only after you save and reload, and only if you reduce the range before reloading the world.
+  After that they stay gone.
 - Only what the block cleared comes back. Trees and rocks destroyed any other way, such as by driving or crashing into them, stay gone.
 
 ## Good to know

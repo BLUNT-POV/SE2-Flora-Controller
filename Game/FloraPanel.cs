@@ -299,7 +299,7 @@ internal static class FloraPanel
         less.VerticalContentAlignment = more.VerticalContentAlignment = VerticalAlignment.Center;
         ui.Details.Children.Add(Row(less, ui.Track, more, ui.Distance, max));
         ui.Details.Children.Add(Note($"Measured outwards from the block or structure, on every side. A block by itself at {ClearSettings.MaxDistance} m covers {2 * ClearSettings.MaxDistance} m across."));
-        ui.Details.Children.Add(Note("Took too much away? Reduce the range (0 gives everything back), press Activate, save and reload."));
+        ui.Details.Children.Add(Note("Took too much away? Reduce the range (0 gives everything back) and press Activate."));
         if (Hooks.Range.On)
         {
             ui.Details.Children.Add(Row(Caption("Show Preview"), ui.Range));

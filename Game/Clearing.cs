@@ -755,7 +755,7 @@ internal static class Clearing
             return default;
         ClearSettings settings = SettingsOf(block);
         GiveBack.Counts counts = GiveBack.CountsOf(block);
-        string returning = counts.Returning > 0 ? $" Coming back after save and reload: {counts.Returning}." : "";
+        string returning = counts.Returning > 0 ? $" Waiting for a free spot (a block stands where they grew): {counts.Returning}." : "";
         if (!settings.On)
             return new(true, settings, "De-Activated. Nothing is cleared." + returning);
         if (!_panels.TryGetValue(block, out PanelState? state))
