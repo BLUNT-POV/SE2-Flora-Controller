@@ -2,6 +2,14 @@
 
 Space Engineers 2 prototype plugin (`SE2FloraController.dll`) that adds one block, the Flora Controller.
 
+## Why
+
+Planet flora is procedural: trees, plants, rocks and boulders are generated, not placed, and a world shared or started as a new
+game can roll a different layout from the one its builder saw. What was cleared is forgotten. Trees grow back inside bases, and
+trees and rocks float in the air where the ground was dug or built over. Solid flora, such as trees, rocks and boulders, keep
+their full collision, even floating, and cause damage to vehicles or ships that hit them. The Flora Controller doesn't depend on
+the layout: it clears its area every time the world loads, whatever grew there, for everyone who has the plugin.
+
 It removes Solid flora (trees, plants, rocks, boulders) and Soft flora (bushes, ferns, flowers and tall grass) from your structure or a terrain area up to 125 m. The range is adjustable and can be reduced, or the block turned off or removed, to return the flora to the area (after you save and reload).
 
 It can be placed by itself to clear a specified range and does not require power. Or, if placed on a structure it will clear around the entire building to the set range.

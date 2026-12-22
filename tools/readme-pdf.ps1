@@ -50,6 +50,22 @@ $css = 'body{font:11pt/1.5 "Segoe UI",sans-serif;color:#1f2328}h1,h2{border-bott
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("readme-pdf-" + [Guid]::NewGuid())
 New-Item -ItemType Directory $tmp | Out-Null
 try {
+    # Edge keeps pictures uncompressed in the PDF: hand it JPEG copies at most 1400 px wide (the README keeps its own files).
+    Add-Type -AssemblyName PresentationCore
+    $html = [regex]::Replace($html.ToString(), 'src="([^"]+\.(?:webp|png|jpg|jpeg))"', {
+        param($m)
+        $file = Join-Path $repo $m.Groups[1].Value
+        if (-not (Test-Path $file)) { return $m.Value }
+        $frame = [Windows.Media.Imaging.BitmapDecoder]::Create([Uri]$file, 'None', 'OnLoad').Frames[0]
+        $scale = [Math]::Min(1.0, 1400.0 / $frame.PixelWidth)
+        $small = New-Object Windows.Media.Imaging.TransformedBitmap($frame, (New-Object Windows.Media.ScaleTransform($scale, $scale)))
+        $jpg = New-Object Windows.Media.Imaging.JpegBitmapEncoder
+        $jpg.QualityLevel = 82
+        $jpg.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($small))
+        $out = Join-Path $tmp ([IO.Path]::GetFileNameWithoutExtension($file) + ".jpg")
+        $s = [IO.File]::Create($out); try { $jpg.Save($s) } finally { $s.Dispose() }
+        'src="' + ([Uri]$out).AbsoluteUri + '"'
+    })
     $page = Join-Path $tmp "readme.html"
     [IO.File]::WriteAllText($page, "<!DOCTYPE html><html lang=`"en`"><head><meta charset=`"utf-8`"><title>SE2 - Flora Controller</title><base href=`"$base`"><style>@page{size:A4;margin:16mm}$css</style></head><body>$html</body></html>")
     $arguments = "--headless --disable-gpu --no-first-run --no-pdf-header-footer --user-data-dir=`"$tmp\edge`" --print-to-pdf=`"$Out`" `"$(([Uri]$page).AbsoluteUri)`""
