@@ -1,104 +1,251 @@
-using Keen.Game2.Simulation.WorldObjects.Characters;
 using Keen.Game2.Simulation.WorldObjects.CubeBlocks;
 using Keen.Game2.Simulation.WorldObjects.CubeGrids;
+using Keen.Game2.Simulation.WorldObjects.CubeGrids.Physicss;
 using Keen.VRage.Core;
 using Keen.VRage.Core.Game.Components;
 using Keen.VRage.Core.Game.Systems;
 using Keen.VRage.DCS.Components;
 using Keen.VRage.Library.Mathematics;
+using Keen.VRage.Physics.Data;
 using SE2Core;
 
 namespace SE2FloraController.Game;
 
 /// <summary>
-/// Where vehicles, structures and players are, looked up once a second on the engine thread. A save
-/// tests the cleared plants against the last look, so a plant never comes back inside one of them.
+/// What may hold a cleared item back (return rules agreed 2026-12-22). Looked up once a second on the
+/// engine thread, only around the cleared items (and players just after loading):
+/// - stations (grids built fixed in place) and Flora Controller blocks (on anything) hold an item back
+///   while one of their blocks is inside the item's column, 0 m gap;
+/// - vehicles (every other grid, locked by landing gear or not) never hold anything: they only
+///   trigger the toast on Activate when within 10 m of a returning solid item;
+/// - players never hold anything.
+/// A save tests the items against the last look.
 /// </summary>
 internal static class Obstacles
 {
-    private const float Margin = 2;          // metres of air around everything
-    private const double Reach = 1000;       // grids farther than this from every cleared plant are skipped
+    /// <summary>Metres looked at around each item; also the vehicle toast distance.</summary>
+    public const float Near = 10;
 
-    private static readonly Dictionary<Entity, (int Version, Zone.Cell[] Cells, Vector3 Center, float Radius)> _shapes = new();
-    private static readonly Dictionary<Entity, Vector3D> _before = new();
-    private static volatile Zone[] _now = [];
-
-    public static void Reset() { _shapes.Clear(); _before.Clear(); _now = []; }
-
-    public static bool At(GiveBack.Spot spot)
+    /// <summary>Where an item stands, upright: ground point, up (away from the planet), footprint radius, height.</summary>
+    public readonly record struct Column(Vector3D Base, Vector3 Up, float Radius, float Height)
     {
-        double radius = spot.Half.Length();
-        foreach (Zone z in _now)
-            if (z.MayTouch(spot.Center, radius) && z.Contains(spot.Center, spot.Half, z.Distance))
+        public Vector3D Top => Base + (Vector3D)(Up * Height);
+        public Vector3D Middle => Base + (Vector3D)(Up * (Height * 0.5f));
+        public double Bound => Math.Sqrt(Radius * Radius + Height * Height * 0.25);
+
+        /// <summary>
+        /// Column from world boxes: footprint from <paramref name="foot"/>, ground to top from <paramref name="whole"/>.
+        /// </summary>
+        public static Column From(BoundingBoxD foot, BoundingBoxD whole, Vector3D planetCenter)
+        {
+            Vector3D c = foot.Center;
+            Vector3 up = (Vector3)Vector3D.Normalize(c - planetCenter);
+            double low = double.MaxValue, high = double.MinValue, side = 0;
+            for (int i = 0; i < 8; i++)
+            {
+                Vector3D w = Corner(whole, i) - c;
+                double h = Vector3D.Dot(w, (Vector3D)up);
+                low = Math.Min(low, h);
+                high = Math.Max(high, h);
+                Vector3D f = Corner(foot, i) - c;
+                side = Math.Max(side, (f - (Vector3D)up * Vector3D.Dot(f, (Vector3D)up)).Length());
+            }
+            // The box corner is ~1.4x the half width of a square footprint.
+            float radius = Math.Max(0.1f, (float)(side / Math.Sqrt(2)));
+            return new Column(c + (Vector3D)up * low, up, radius, (float)Math.Max(0.1, high - low));
+        }
+
+        private static Vector3D Corner(BoundingBoxD b, int i) => new(
+            (i & 1) == 0 ? b.Min.X : b.Max.X, (i & 2) == 0 ? b.Min.Y : b.Max.Y, (i & 4) == 0 ? b.Min.Z : b.Max.Z);
+    }
+
+    public enum Kind { Station, FloraBlock, Vehicle }
+
+    private sealed class Thing
+    {
+        public required Kind Kind;
+        public required string Name;
+        public required Vector3D Origin;            // grid position, world
+        public required Quaternion Inverse;         // world directions -> grid directions
+        public required (Vector3 Min, Vector3 Max)[] Boxes;   // grid space, metres
+        public required Vector3D BoundCenter;
+        public required double BoundRadius;
+    }
+
+    private static readonly Dictionary<Entity, (int Version, (Vector3, Vector3)[] Boxes, Vector3 Center, float Radius)> _shapes = new();
+    private static volatile Thing[] _now = [];
+
+    public static void Reset() { _shapes.Clear(); _now = []; }
+
+    /// <summary>The station or Flora Controller block inside the item's column, or null. Any thread.</summary>
+    public static string? HeldBy(Column c)
+    {
+        foreach (Thing t in _now)
+            if (t.Kind != Kind.Vehicle && Touches(t, c, 0))
+                return t.Name;
+        return null;
+    }
+
+    /// <summary>A vehicle within 10 m of the item's column, or null. Any thread.</summary>
+    public static string? VehicleNear(Column c)
+    {
+        foreach (Thing t in _now)
+            if (t.Kind == Kind.Vehicle && Touches(t, c, Near))
+                return t.Name;
+        return null;
+    }
+
+    /// <summary>Is the point inside (or within <paramref name="gap"/> of) any grid block? Any thread.</summary>
+    public static bool InAnyGrid(Vector3D p, float gap)
+    {
+        foreach (Thing t in _now)
+        {
+            if ((p - t.BoundCenter).LengthSquared() > (t.BoundRadius + gap) * (t.BoundRadius + gap))
+                continue;
+            Vector3 g = t.Inverse * (Vector3)(p - t.Origin);
+            foreach (var (min, max) in t.Boxes)
+                if (BoxDistance(g, min, max) <= gap)
+                    return true;
+        }
+        return false;
+    }
+
+    /// <summary>Is the character (feet at <paramref name="feet"/>) inside the column?</summary>
+    public static bool Inside(Column c, Vector3D feet)
+    {
+        for (float h = 0.3f; h <= 1.6f; h += 0.4f)
+            if (AxisDistance(c, feet + (Vector3D)(c.Up * h)) <= c.Radius + 0.35)
                 return true;
         return false;
     }
 
-    public static void Look(Session server)
+    /// <summary>Metres from a point to the column's axis, 0 inside the height; the ends count as far.</summary>
+    private static double AxisDistance(Column c, Vector3D p)
     {
-        if (!GiveBack.Bounds(out Vector3D low, out Vector3D high))
+        double along = Vector3D.Dot(p - c.Base, (Vector3D)c.Up);
+        if (along < 0 || along > c.Height)
+            return double.MaxValue;
+        return (p - (c.Base + (Vector3D)c.Up * along)).Length();
+    }
+
+    private static bool Touches(Thing t, Column c, float gap)
+    {
+        double reach = t.BoundRadius + c.Bound + gap;
+        if ((c.Middle - t.BoundCenter).LengthSquared() > reach * reach)
+            return false;
+        Vector3 a = t.Inverse * (Vector3)(c.Base - t.Origin), b = t.Inverse * (Vector3)(c.Top - t.Origin);
+        float r = c.Radius + gap;
+        Vector3 lo = Vector3.Min(a, b) - new Vector3(r), hi = Vector3.Max(a, b) + new Vector3(r);
+        float length = (b - a).Length();
+        float step = Math.Clamp(c.Radius, 0.25f, 1f);
+        int n = Math.Min(200, (int)MathF.Ceiling(length / step));
+        foreach (var (min, max) in t.Boxes)
+        {
+            if (max.X < lo.X || max.Y < lo.Y || max.Z < lo.Z || min.X > hi.X || min.Y > hi.Y || min.Z > hi.Z)
+                continue;
+            for (int i = 0; i <= n; i++)
+                if (BoxDistance(n == 0 ? a : Vector3.Lerp(a, b, (float)i / n), min, max) <= r)
+                    return true;
+        }
+        return false;
+    }
+
+    private static float BoxDistance(Vector3 p, Vector3 min, Vector3 max)
+    {
+        float dx = MathF.Max(0, MathF.Max(min.X - p.X, p.X - max.X));
+        float dy = MathF.Max(0, MathF.Max(min.Y - p.Y, p.Y - max.Y));
+        float dz = MathF.Max(0, MathF.Max(min.Z - p.Z, p.Z - max.Z));
+        return MathF.Sqrt(dx * dx + dy * dy + dz * dz);
+    }
+
+    /// <param name="floraBlocks">Every Flora Controller in the world, on or off, station or vehicle.</param>
+    /// <param name="people">Players to look around too (just after loading); may be empty.</param>
+    public static void Look(Session server, IEnumerable<FunctionalBlockComponent> floraBlocks, IReadOnlyList<Vector3D> people)
+    {
+        bool any = GiveBack.Bounds(out Vector3D low, out Vector3D high);
+        foreach (Vector3D p in people)
+        {
+            low = any ? Vector3D.Min(low, p) : p;
+            high = any ? Vector3D.Max(high, p) : p;
+            any = true;
+        }
+        if (!any)
         {
             if (_now.Length > 0)
                 Reset();
             return;
         }
-        low -= new Vector3D(Reach, Reach, Reach);
-        high += new Vector3D(Reach, Reach, Reach);
-        bool Near(Vector3D p) => p.X > low.X && p.Y > low.Y && p.Z > low.Z && p.X < high.X && p.Y < high.Y && p.Z < high.Z;
+        // The tallest trees are well under 60 m: an item's column reaches at most that far from its middle.
+        double pad = Near + 60;
+        low -= new Vector3D(pad, pad, pad);
+        high += new Vector3D(pad, pad, pad);
+        bool Close(Vector3D c, double radius) =>
+            c.X + radius > low.X && c.Y + radius > low.Y && c.Z + radius > low.Z && c.X - radius < high.X && c.Y - radius < high.Y && c.Z - radius < high.Z;
 
-        var found = new List<Zone>();
+        var found = new List<Thing>();
         var seen = new HashSet<Entity>();
         foreach (Entity e in server.GetEntitiesOfType<CubeGridComponent>())
         {
             if (e.TryGet<CubeGridComponent>() is not { } grid)
                 continue;
+            seen.Add(e);
             WorldTransform at = grid.GetWorldTransform(Vector3I.Zero);
-            if (!Near(at.Position))
+            if (!Close(at.Position, 250))   // quick skip before reading its blocks; no grid is that big
                 continue;
             int version = (int)grid.CubeBlockStorage.Version;
             if (!_shapes.TryGetValue(e, out var shape) || shape.Version != version)
             {
-                var blocks = new List<(Vector3, Vector3)>();
+                var boxes = new List<(Vector3, Vector3)>();
                 foreach (CubeBlockComponent? b in grid.CubeBlockStorage.GetAllCubeBlocks())
                     if (b != null)
-                        blocks.Add(Clearing.Metres(b));
-                Zone.Cell[] cells = blocks.Count == 0 ? [] : Zone.Cover(blocks);
+                        boxes.Add(Clearing.Metres(b));
                 Vector3 a = new(float.MaxValue), z = new(float.MinValue);
-                foreach (Zone.Cell c in cells) { a = Vector3.Min(a, c.Center - c.Half); z = Vector3.Max(z, c.Center + c.Half); }
-                _shapes[e] = shape = (version, cells, cells.Length == 0 ? Vector3.Zero : (a + z) * 0.5f, cells.Length == 0 ? 0 : ((z - a) * 0.5f).Length());
+                foreach (var (min, max) in boxes) { a = Vector3.Min(a, min); z = Vector3.Max(z, max); }
+                _shapes[e] = shape = (version, boxes.ToArray(), boxes.Count == 0 ? Vector3.Zero : (a + z) * 0.5f, boxes.Count == 0 ? 0 : ((z - a) * 0.5f).Length());
             }
-            if (shape.Cells.Length > 0)
-                Add(e, at, shape.Cells, shape.Center, shape.Radius);
-        }
-        foreach (Entity e in server.GetEntitiesOfType<CharacterComponent>())
-            if (e.TryGet<WorldTransformComponent>() is { } transform && Near(transform.WorldTransform.Position))
-                Add(e, transform.WorldTransform, [new Zone.Cell(new Vector3(0, 1, 0), new Vector3(0.5f, 1, 0.5f))], new Vector3(0, 1, 0), 1.3f);
-
-        _now = found.ToArray();
-        foreach (Entity gone in _before.Keys.Where(k => !seen.Contains(k)).ToList())
-        {
-            _before.Remove(gone);
-            _shapes.Remove(gone);
-        }
-
-        void Add(Entity e, WorldTransform at, Zone.Cell[] cells, Vector3 center, float radius)
-        {
-            seen.Add(e);
-            // Something on the move may be a little further on when the save comes.
-            float moved = _before.TryGetValue(e, out Vector3D last) ? (float)(at.Position - last).Length() : 0;
-            _before[e] = at.Position;
-            float distance = Margin + Math.Min(moved * 1.5f, 500);
-            found.Add(new Zone
+            if (shape.Boxes.Length == 0)
+                continue;
+            Vector3D center = at.Position + (Vector3D)(at.Orientation * shape.Center);
+            if (!Close(center, shape.Radius))
+                continue;
+            bool station = e.TryGet<GridPhysicsComponent>()?.GridMotionType == BodyArgs.Motion.Static;
+            found.Add(new Thing
             {
+                Kind = station ? Kind.Station : Kind.Vehicle,
+                Name = $"{(station ? "station" : "vehicle")} '{grid.DisplayName}'",
                 Origin = at.Position,
                 Inverse = Quaternion.Inverse(at.Orientation),
-                Cells = cells,
-                Distance = distance,
-                Solid = true,
-                Soft = true,
-                BoundCenter = at.Position + (Vector3D)(at.Orientation * center),
-                BoundRadius = radius + distance,
+                Boxes = shape.Boxes,
+                BoundCenter = center,
+                BoundRadius = shape.Radius,
             });
         }
+        // A Flora Controller holds back what is under it on any grid; on a station the station already does.
+        foreach (FunctionalBlockComponent block in floraBlocks)
+        {
+            if (block.Entity.TryGet<CubeBlockComponent>() is not { } cube || cube.Grid is not { } grid
+                || grid.Entity.TryGet<GridPhysicsComponent>()?.GridMotionType == BodyArgs.Motion.Static)
+                continue;
+            var (min, max) = Clearing.Metres(cube);
+            WorldTransform at = grid.GetWorldTransform(Vector3I.Zero);
+            Vector3D center = at.Position + (Vector3D)(at.Orientation * ((min + max) * 0.5f));
+            float radius = ((max - min) * 0.5f).Length();
+            if (!Close(center, radius))
+                continue;
+            found.Add(new Thing
+            {
+                Kind = Kind.FloraBlock,
+                Name = $"Flora Controller on '{grid.DisplayName}'",
+                Origin = at.Position,
+                Inverse = Quaternion.Inverse(at.Orientation),
+                Boxes = [(min, max)],
+                BoundCenter = center,
+                BoundRadius = radius,
+            });
+        }
+        _now = found.ToArray();
+        if (_shapes.Count > seen.Count)
+            foreach (Entity gone in _shapes.Keys.Where(k => !seen.Contains(k)).ToList())
+                _shapes.Remove(gone);
     }
 }

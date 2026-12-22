@@ -95,7 +95,7 @@ internal static class RangePreview
     private sealed record Ask(EntityId Id, Action<string> Say);
     private static volatile Ask? _viewAsk;
     private static volatile bool _viewClosed;
-    private sealed record Wanted(int Metres);
+    private sealed record Wanted(int Metres, bool Solid, bool Soft);
     private static volatile Wanted? _viewWants, _viewSets;   // by the slider in the view; sets = let go
     private sealed class View
     {
@@ -132,12 +132,32 @@ internal static class RangePreview
     /// <summary>Overhead View: the view from above, once the net is laid. Say: a line for the terminal (from the world's step).</summary>
     public static void AskView(EntityId id, Action<string> say) => _viewAsk = new(id, say);
 
-    /// <summary>The slider in the view from above: the net follows at once, the block clears only when it is let go. Any thread.</summary>
-    public static void ViewDistance(int metres, bool letGo)
+    /// <summary>The slider or Solid / Soft / Both in the view from above: the net follows at once, the plants preview when
+    /// it is let go. Only a preview: nothing is real until Activate in the terminal. Any thread.</summary>
+    public static void ViewDistance(int metres, bool solid, bool soft, bool letGo)
     {
-        _viewWants = new(metres);
+        _viewWants = new(Math.Max(1, metres), solid, soft);   // the net needs at least 1 m
         if (letGo)
-            _viewSets = new(metres);
+            _viewSets = new(metres, solid, soft);
+    }
+
+    /// <summary>For the live preview: is the preview to be seen for this block (Show Preview on; Overhead View needs it on)? Server world's step.</summary>
+    internal static bool ShowsPreview(Entity block) => _on.Contains(block);
+
+    /// <summary>The structure the block is on, right now; null if it is not fixed in place. Server world's step.</summary>
+    internal static Zone? OutlineNow(Entity entity)
+    {
+        CubeBlockComponent cube = entity.Get<CubeBlockComponent>();
+        CubeGridComponent grid = cube.Grid;
+        if (grid.Entity.TryGet<GridPhysicsComponent>()?.GridMotionType != BodyArgs.Motion.Static)
+            return null;
+        var blocks = new List<(Vector3, Vector3)>();
+        foreach (CubeBlockComponent? b in grid.CubeBlockStorage.GetAllCubeBlocks())
+            if (b != null)
+                blocks.Add(Clearing.Metres(b));
+        if (blocks.Count == 0)
+            blocks.Add(Clearing.Metres(cube));
+        return Structure(grid.GetWorldTransform(Vector3I.Zero), Zone.Cover(blocks));
     }
 
     /// <summary>The player is back in the normal view. Any thread.</summary>
@@ -149,16 +169,20 @@ internal static class RangePreview
         _dead = Sessions.Server ?? Sessions.Client;
         _selected = null;
         _pictures = [];
+        Preview.Stop();
     }
 
     // ------------------------------------------------------------ the world's step
 
     private static Scene? _scene;
     private static readonly Action _tick = Tick;
+    private static readonly Action _serverPreview = () => Preview.ServerTick(_world!), _clientPreview = () => Preview.ClientTick(Sessions.Client!);
 
     /// <summary>Harmony postfix on Scene.Tick: the one place where the world may be read and asked for ground.</summary>
     public static void ScenePostfix(Scene __instance)
     {
+        if (Sessions.Client is { } client && ReferenceEquals(__instance, client.Scene) && !ReferenceEquals(client, _dead))
+            Hooks.Preview.Run(_clientPreview);   // the pictures are this PC's
         Session? world = Sessions.Server ?? Sessions.Client;
         if (world == null || ReferenceEquals(world, _dead) || !ReferenceEquals(__instance, world.Scene))
             return;
@@ -180,7 +204,9 @@ internal static class RangePreview
             _viewAsk = null;
             _viewClosed = false;
             _viewWants = _viewSets = null;
+            Preview.Stop();
         }
+        Hooks.Preview.Run(_serverPreview);
         if (_selected != null || _view != null || !_asked.IsEmpty || _on.Count > 0 || _shown.Count > 0)
             Hooks.Range.Run(_tick);
     }
@@ -331,7 +357,7 @@ internal static class RangePreview
         {
             _viewSets = null;
             if (_view is { Open: true } v)
-                Clearing.SetDistance(v.Block, set.Metres);
+                Preview.SetFor(v.Block, SettingsFor(v.Block) with { Distance = set.Metres, Solid = set.Solid, Soft = set.Soft });
         }
         if (_viewClosed)
         {
@@ -440,9 +466,14 @@ internal static class RangePreview
             Zone zone = on.Zone!;
             Vector3 x = zone.Inverse * up;   // up as the structure sees it
             float top = zone.Cells.Max(c => Vector3.Dot(x, c.Center) + Math.Abs(x.X) * c.Half.X + Math.Abs(x.Y) * c.Half.Y + Math.Abs(x.Z) * c.Half.Z);
-            return new(on.Name, block, up, top + Vector3.Dot((Vector3)(zone.Origin - block), up), Sideways(zone, block), look);
+            ClearSettings now = SettingsFor(area.Blocks[0]);
+            return new(on.Name, block, up, top + Vector3.Dot((Vector3)(zone.Origin - block), up), Sideways(zone, block), look, now.Distance, now.Solid, now.Soft);
         }
     }
+
+    /// <summary>The preview waiting for the block, else what it is set to.</summary>
+    internal static ClearSettings SettingsFor(Entity block) =>
+        Preview.PendingOf(block) ?? (block.TryGet<FunctionalBlockComponent>() is { } b && ClearSettings.TryRead(b.DisplayName.RawText, out ClearSettings set) ? set : ClearSettings.Default);
 
     private static Entity? Find(Session world, EntityId id) =>
         world.SessionComponents.Components.OfType<ISecureEntityIds>().FirstOrDefault()?.TryGetEntity(id, null);
@@ -459,7 +490,7 @@ internal static class RangePreview
         ClearSettings settings = ClearSettings.TryRead(block.DisplayName.RawText, out ClearSettings set) ? set : ClearSettings.Default;
         s.Active = settings.On;
         if (readDistance || s.Distance == 0)
-            s.Distance = settings.Distance;
+            s.Distance = Math.Max(1, SettingsFor(entity).Distance);   // a preview waiting: its distance (the net needs at least 1 m)
         CubeBlockComponent cube = block.Entity.Get<CubeBlockComponent>();
         CubeGridComponent grid = cube.Grid;
         if (grid.Entity.TryGet<GridPhysicsComponent>()?.GridMotionType != BodyArgs.Motion.Static)

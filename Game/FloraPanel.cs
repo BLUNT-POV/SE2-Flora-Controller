@@ -33,11 +33,13 @@ internal static class FloraPanel
     private sealed class Ui
     {
         public StackPanel Root = null!;
-        public Button Off = null!, On = null!, Solid = null!, Soft = null!, Both = null!, Range = null!, Above = null!, Gps = null!;
+        public Button On = null!, Solid = null!, Soft = null!, Both = null!, Range = null!, Above = null!, Gps = null!;
         public Border Track = null!, Fill = null!;
         public TextBox Distance = null!;
-        public TextBlock Status = null!;
+        public TextBlock Status = null!, Warning = null!;
         public StackPanel Details = null!;
+        public ClearSettings Committed;   // what the block is really set to (its name); Settings is the preview
+        public bool Adopted;              // a preview waiting from before was picked up
         public object? Elements;
         public EntityId? Block;
         public BlockVisualsBlockDetailModel? Page;   // this player's copy of the block's name
@@ -100,7 +102,8 @@ internal static class FloraPanel
             RangePreview.Deselect();
             return;
         }
-        ui.Settings = SettingsOn(page!);
+        ui.Settings = ui.Committed = SettingsOn(page!);
+        ui.Adopted = false;
         ui.Status.Text = "";
         ui.HoldStatusUntil = default;
         ui.Root.IsVisible = true;
@@ -133,15 +136,28 @@ internal static class FloraPanel
             {
                 if (turn != ui.Turn || ui.Block is not { } now || !now.Equals(id) || ui.Page is not { } page)
                     return;
-                if (!ui.Dragging && SettingsOn(page) is var settings && settings != ui.Settings)
+                // The slider and kinds are a preview, kept on this side; only the real setting is read back.
+                bool changed = false;
+                if (!ui.Adopted)
                 {
-                    ui.Settings = settings;
-                    Refresh(ui);
+                    ui.Adopted = true;
+                    if (info.Pending is { } pending && !ui.Dragging && ui.TypingOn == null)
+                    {
+                        ui.Settings = pending;   // a preview made before (Overhead View, or the terminal closed)
+                        changed = true;
+                    }
                 }
+                if (SettingsOn(page) is var committed && committed != ui.Committed)
+                {
+                    ui.Committed = committed;
+                    changed = true;
+                }
+                if (changed)
+                    Refresh(ui);
                 if (ui.Root.IsEffectivelyVisible && ui.Root.IsAttachedToVisualTree())
-                    RangePreview.Select(id, ui.Settings.Distance);   // also says: the terminal is still open
+                    RangePreview.Select(id, Math.Max(1, ui.Settings.Distance));   // also says: the terminal is still open
                 if (DateTime.UtcNow >= ui.HoldStatusUntil)
-                    ui.Status.Text = info.IsPanel ? info.Status : ui.Settings.On ? "Activated. The server does the clearing, on structures fixed in place only." : "De-Activated. Nothing is cleared.";
+                    ui.Status.Text = info.IsPanel ? info.Status : ui.Committed.On ? "Activated. The server does the clearing, on structures fixed in place only." : "De-Activated. Nothing is cleared.";
                 DispatcherTimer.RunOnce(() => Hooks.Panel.Run(() =>
                 {
                     if (ui.Root.IsVisible && ui.Root.IsAttachedToVisualTree() && ui.Block is { } still && still.Equals(id))
@@ -196,8 +212,7 @@ internal static class FloraPanel
     private static Ui Build()
     {
         var ui = new Ui();
-        ui.Off = MakeButton("De-Activate", () => Change(ui, ui.Settings with { On = false }), 110);
-        ui.On = MakeButton("Activate", () => Change(ui, ui.Settings with { On = true }), 110);
+        ui.On = MakeButton("Activate", () => Activate(ui), 110);
         ui.Solid = MakeButton("Solid", () => Change(ui, ui.Settings with { Solid = true, Soft = false }));
         ui.Soft = MakeButton("Soft", () => Change(ui, ui.Settings with { Solid = false, Soft = true }));
         ui.Both = MakeButton("Both", () => Change(ui, ui.Settings with { Solid = true, Soft = true }));
@@ -261,8 +276,18 @@ internal static class FloraPanel
         Button more = MakeButton("+", () => Change(ui, ui.Settings with { Distance = Math.Min(ClearSettings.MaxDistance, ui.Settings.Distance + 1) }), 30);
 
         ui.Status = new TextBlock { FontSize = 12, Opacity = 0.8, TextWrapping = TextWrapping.Wrap };
+        ui.Warning = new TextBlock
+        {
+            Text = "Changes not activated yet.", FontWeight = FontWeight.Bold, VerticalAlignment = VerticalAlignment.Center, IsVisible = false,
+            Foreground = new SolidColorBrush(Color.FromRgb(255, 200, 90)),
+        };
         ui.Details = new StackPanel { Orientation = Orientation.Vertical, Spacing = 6 };
-        ui.Details.Children.Add(Caption("Remove Flora Type:", 200));
+        var gps = Row(Caption("GPS", 40), ui.Gps);
+        DockPanel.SetDock(gps, Dock.Right);
+        var top = new DockPanel { LastChildFill = true };
+        top.Children.Add(gps);   // GPS on the right, where it was
+        top.Children.Add(Caption("Remove Flora Type:", 200));
+        ui.Details.Children.Add(top);
         ui.Details.Children.Add(Row(ui.Solid, ui.Soft, ui.Both));
         ui.Details.Children.Add(Note("Solid: Trees, Boulders, Rocks. Soft: Bushes, Flowers, Tall Grass."));
         ui.Details.Children.Add(Caption("Distance"));
@@ -274,10 +299,10 @@ internal static class FloraPanel
         less.VerticalContentAlignment = more.VerticalContentAlignment = VerticalAlignment.Center;
         ui.Details.Children.Add(Row(less, ui.Track, more, ui.Distance, max));
         ui.Details.Children.Add(Note($"Measured outwards from the block or structure, on every side. A block by itself at {ClearSettings.MaxDistance} m covers {2 * ClearSettings.MaxDistance} m across."));
-        ui.Details.Children.Add(Note("Took too much away? Reduce the range or De-Activate, save and reload."));
+        ui.Details.Children.Add(Note("Took too much away? Reduce the range (0 gives everything back), press Activate, save and reload."));
         if (Hooks.Range.On)
         {
-            ui.Details.Children.Add(Row(Caption("Show Range"), ui.Range));
+            ui.Details.Children.Add(Row(Caption("Show Preview"), ui.Range));
             if (Hooks.Above.On)
             {
                 ui.Details.Children.Add(Row(Caption("Overhead View"), ui.Above));
@@ -288,13 +313,8 @@ internal static class FloraPanel
         var content = new StackPanel { Orientation = Orientation.Vertical, Spacing = 6 };
         content.Children.Add(new TextBlock { Text = "Flora Controller", FontWeight = FontWeight.Bold, FontSize = 24 });
         content.Children.Add(Note("It can be placed by itself to clear a specified range and does not require power. Or, if placed on a structure it will clear around the entire building to the set range."));
-        var gps = Row(Caption("GPS", 40), ui.Gps);
-        DockPanel.SetDock(gps, Dock.Right);
-        var top = new DockPanel { LastChildFill = true };
-        top.Children.Add(gps);
-        top.Children.Add(Row(ui.On, ui.Off));
-        content.Children.Add(top);   // Activate / De-Activate on the left, GPS on the right
         content.Children.Add(ui.Details);
+        content.Children.Add(Row(ui.On, ui.Warning));   // choose first, then make it so
         content.Children.Add(ui.Status);
 
         ui.Root = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(0, 4, 10, 12), IsVisible = false };
@@ -371,17 +391,40 @@ internal static class FloraPanel
         Refresh(ui);
     }
 
+    /// <summary>The slider or a kind: only a preview, nothing is written until Activate.</summary>
     private static void Change(Ui ui, ClearSettings settings)
     {
-        if (ui.Page is not { } page)
+        if (ui.Page == null || ui.Block is not { } id)
             return;
-        settings = settings with { Old = SettingsOn(page).Old };   // the box may hold a stale mark
         ui.Settings = settings;
+        Refresh(ui);
+        if (Dirty(ui))
+            Preview.Set(id, settings);
+        else
+            Preview.Clear(id);   // back to the real setting: no preview left
+    }
+
+    /// <summary>Activate: the preview becomes the setting. At 0 m it gives everything back (De-Activated).</summary>
+    private static void Activate(Ui ui)
+    {
+        if (ui.Page is not { } page || ui.Block is not { } id)
+            return;
+        StopTyping(ui);
+        ClearSettings settings = ui.Settings with { On = ui.Settings.Distance > 0, Old = SettingsOn(page).Old };   // the box may hold a stale mark
+        ui.Settings = ui.Committed = settings;
         ui.Status.Text = settings.On ? "Starting..." : "De-Activated. Nothing is cleared.";
         ui.HoldStatusUntil = DateTime.UtcNow.AddSeconds(1.5);
+        Preview.Clear(id);
+        if (RangePreview.IsOn(id))
+            RangePreview.Show(id, false);   // Activate also turns Show Preview off
         Refresh(ui);
         page.DisplayName = settings.WriteTo(page.DisplayName);   // the game sends it to the server
+        Clearing.ActivatePressed();   // vehicle toast, once the server has the new setting
     }
+
+    /// <summary>Does the preview differ from what the block is really set to?</summary>
+    private static bool Dirty(Ui ui) =>
+        ui.Settings with { On = false, Old = false } != ui.Committed with { On = false, Old = false };
 
     private static void ShowRange(Ui ui, bool on)
     {
@@ -394,7 +437,7 @@ internal static class FloraPanel
     /// <summary>The net from above. The terminal closes as soon as the net is laid (about 2 seconds for new ground).</summary>
     private static void ShowFromAbove(Ui ui)
     {
-        if (ui.Block is not { } id)
+        if (ui.Block is not { } id || !RangePreview.IsOn(id))
             return;
         Say("Laying the net...");
         RangePreview.AskView(id, text => Dispatcher.UIThread.Post(() => Hooks.Panel.Run(() => Say(text))));
@@ -409,8 +452,9 @@ internal static class FloraPanel
     private static void Refresh(Ui ui)
     {
         ClearSettings s = ui.Settings;
-        Mark(ui.Off, !s.On);
-        Mark(ui.On, s.On);
+        bool dirty = Dirty(ui);
+        Mark(ui.On, dirty);
+        ui.Warning.IsVisible = dirty;
         Mark(ui.Solid, s.Solid && !s.Soft);
         Mark(ui.Soft, !s.Solid);
         Mark(ui.Both, s.Solid && s.Soft);
@@ -418,8 +462,11 @@ internal static class FloraPanel
         {
             Switch(ui.Range, RangePreview.IsOn(id));
             Switch(ui.Above, TopView.IsOpen);
+            ui.Above.IsEnabled = RangePreview.IsOn(id);   // Overhead View needs Show Preview on: greyed out without it
+            if (!ui.Above.IsEnabled)
+                ui.Above.Opacity = 0.3;
             Switch(ui.Gps, ui.Hud?.ShowOnHud == true);
-            RangePreview.Select(id, s.Distance);   // follows the slider
+            RangePreview.Select(id, Math.Max(1, s.Distance));   // follows the slider (the net needs at least 1 m)
         }
         if (ui.TypingOn == null)
             ui.Distance.Text = s.Distance.ToString();
@@ -432,7 +479,7 @@ internal static class FloraPanel
         Mark(b, on);
     }
 
-    private static void Mark(Button b, bool selected)
+    internal static void Mark(Button b, bool selected)
     {
         b.FontWeight = selected ? FontWeight.Bold : FontWeight.Normal;
         b.Opacity = selected ? 1.0 : 0.55;

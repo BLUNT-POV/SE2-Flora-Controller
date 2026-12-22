@@ -1,10 +1,12 @@
 using System.Diagnostics;
 using System.Reflection;
+using Keen.Game2.Simulation.WorldObjects.Characters;
 using Keen.Game2.Simulation.WorldObjects.CubeBlocks;
 using Keen.Game2.Simulation.WorldObjects.CubeGrids;
 using Keen.Game2.Simulation.WorldObjects.CubeGrids.Physicss;
 using Keen.VRage.Core;
 using Keen.VRage.Core.Game.Components;
+using Keen.VRage.Core.Game.Data;
 using Keen.VRage.Core.Game.Systems;
 using Keen.VRage.DCS.Components;
 using Keen.VRage.Library.Mathematics;
@@ -47,7 +49,7 @@ internal static class Clearing
     }
 
     /// <summary>For the terminal page.</summary>
-    internal readonly record struct PanelInfo(bool IsPanel, ClearSettings Settings, string Status);
+    internal readonly record struct PanelInfo(bool IsPanel, ClearSettings Settings, string Status, ClearSettings? Pending = null);   // Pending: a preview waiting for Activate
 
     private static readonly Dictionary<FunctionalBlockComponent, PanelState> _panels = new();
     private static PanelState[] _active = [];
@@ -98,10 +100,16 @@ internal static class Clearing
             Reset();
             GiveBack.Reset();
             _session = server;
+            _loadedAt = Stopwatch.GetTimestamp();
+            _unstickSectors.Clear();
+            _unstickBoulders.Clear();
         }
         FindPanels(server);
         FindWaiting(server);
-        Obstacles.Look(server);
+        var people = People(server);
+        Obstacles.Look(server, _blocks, people.Select(p => p.At.Position).ToList());
+        CheckToast();
+        Unstick(server, people);
         if (_oldDebris != _loggedOldDebris)
         {
             _loggedOldDebris = _oldDebris;
@@ -192,6 +200,7 @@ internal static class Clearing
             _active.Select(p => p.Block).ToArray(),
             block => _blocks.Contains((FunctionalBlockComponent)block),
             c => _active.Any(p => p.Zone!.Solid && p.Zone.Contains(c, Vector3.Zero, p.Zone.Distance)));
+        ReturnLive();
         LogLists();
     }
 
@@ -274,15 +283,13 @@ internal static class Clearing
         return true;
     }
 
-    /// <summary>From the slider in the view from above. World step, on the PC that runs the world.</summary>
-    internal static void SetDistance(Entity entity, int metres)
+    /// <summary>For the live preview: does an Activated block other than this one keep the spot clear? Any thread (zones never change once made).</summary>
+    internal static bool OthersCover(object block, GiveBack.Spot s)
     {
-        if (Sessions.Server == null || entity.TryGet<FunctionalBlockComponent>() is not { } block || SettingsOf(block) is var now && now.Distance == metres)
-            return;
-        ClearSettings settings = now with { Distance = metres };
-        block.DisplayName = settings.WriteTo(block.DisplayName.RawText);
-        _known[block] = settings;
-        Log.Write($"Distance set from above: {metres} m.");
+        foreach (PanelState p in _active)
+            if (!ReferenceEquals(p.Block, block) && p.Zone is { } z && z.Takes(s.Solid) && z.MayTouch(s.Center, s.Half.Length()) && z.Contains(s.Center, s.Half, z.Distance))
+                return true;
+        return false;
     }
 
     internal static (Vector3, Vector3) Metres(CubeBlockComponent b)
@@ -412,13 +419,15 @@ internal static class Clearing
                 return;
             BoundingBoxD box = ((BoundingBox)CalculateBoundingBox!.Invoke(item, [definitions])!).Transform((MatrixD)planet);
             Vector3 half = (Vector3)(box.Max - box.Min) * 0.5f;
-            bool? known = null;
-            bool Solid() => known ??= ((FloraItemDefinition)GetDefinition!.Invoke(builder, [item])!).HasCollider;
+            FloraItemDefinition? definition = null;
+            FloraItemDefinition Definition() => definition ??= (FloraItemDefinition)GetDefinition!.Invoke(builder, [item])!;
+            bool Solid() => Definition().HasCollider;
             // Soft flora (bushes, ferns, flowers) has no collider: nothing to crash into.
             bool Covers(Zone z) => z.Contains(box.Center, half, z.Distance) && (z.Solid && z.Soft || z.Takes(Solid()));
+            Obstacles.Column Column() => ColumnOf(Definition(), item, planet, box);
             if (waits)
             {
-                GiveBack.Add(flora, id, new GiveBack.Spot(box.Center, half, Solid()), null);
+                GiveBack.Add(flora, id, new GiveBack.Spot(box.Center, half, Solid()), Column(), null);
                 _adoptedWaiting++;
                 return;
             }
@@ -427,7 +436,7 @@ internal static class Clearing
                 if (destroyed && !p.Settings.Old || !Covers(p.Zone!))
                     continue;
                 // Listed before it is destroyed: a save in between must not count it as someone else's.
-                GiveBack.Add(flora, id, new GiveBack.Spot(box.Center, half, Solid()), p.Block);
+                GiveBack.Add(flora, id, new GiveBack.Spot(box.Center, half, Solid()), Column(), p.Block);
                 if (destroyed)
                 {
                     p.Adopted++;
@@ -439,6 +448,25 @@ internal static class Clearing
                 return;
             }
         }
+    }
+
+    /// <summary>
+    /// The item's column (return rules 2026-12-22), ground to top. Trees, palms, cactus (a trunk collider with a
+    /// crown above it): the trunk's width, so a crown hanging over a block does not count. Everything else
+    /// (rocks, stones, bushes, ferns, grass): its own footprint.
+    /// </summary>
+    private static Obstacles.Column ColumnOf(FloraItemDefinition definition, FloraItemInstance item, WorldTransform planet, BoundingBoxD whole)
+    {
+        BoundingBoxD foot = whole;
+        BoundingBox top = definition.TopColliderBoundingBox;
+        if (definition.HasCollider && top.Max.X > top.Min.X && top.Max.Y > top.Min.Y && top.Max.Z > top.Min.Z)
+        {
+            BoundingBox trunk = definition.BottomColliderBoundingBox;
+            trunk.Scale(item.Scale);
+            trunk = trunk.Transform(in item.Transform.Position, in item.Transform.Orientation);
+            foot = trunk.Transform((MatrixD)planet);
+        }
+        return Obstacles.Column.From(foot, whole, planet.Position);
     }
 
     /// <summary>The same two steps the game takes when it clears flora in an area.</summary>
@@ -540,10 +568,171 @@ internal static class Clearing
             // The game's own handler for a boulder that was dug away completely: deletes it,
             // saves that it is gone, tells the clients.
             BoulderDeleted!.Invoke(environment, [entity, boulder.Id!.Value]);
-            GiveBack.BoulderRemoved(environment, boulder.Id!.Value, center);
+            GiveBack.BoulderRemoved(environment, boulder.Id!.Value, center, BoulderColumn(boulder, center, size));
             panel.Boulders++;
             Log.Write($"Removed a {size:F0} m boulder.");
         }
+    }
+
+    /// <summary>A big boulder's column: its own footprint (the voxel body's size), ground to top.</summary>
+    private static Obstacles.Column BoulderColumn(PlanetEntityComponent boulder, Vector3D center, float size)
+    {
+        Vector3D planet = boulder.ParentPlanet?.TryGet<WorldTransformComponent>()?.WorldTransform.Position ?? Vector3D.Zero;
+        Vector3 up = (Vector3)Vector3D.Normalize(center - planet);
+        return new Obstacles.Column(center - (Vector3D)(up * (size * 0.5f)), up, size * 0.5f, size);
+    }
+
+    // ------------------------------------------------------------ Activate: vehicle toast
+
+    private static long _toastAt;   // when to look; 0: nothing asked
+
+    /// <summary>Activate was pressed (UI thread). The setting reaches the server within a second; look after 2 s.</summary>
+    public static void ActivatePressed() => Interlocked.Exchange(ref _toastAt, Stopwatch.GetTimestamp() + Stopwatch.Frequency * 2);
+
+    private static void CheckToast()
+    {
+        long at = Interlocked.Read(ref _toastAt);
+        if (at == 0 || Stopwatch.GetTimestamp() < at)
+            return;
+        Interlocked.Exchange(ref _toastAt, 0);
+        string? text = _toastChecked ? _toastText : GiveBack.VehicleCheck();
+        _toastChecked = false;
+        _toastText = null;
+        if (text != null)
+            Preview.Toast(text, 5);
+    }
+
+    // Plants given back come back live (step 2), so the vehicle check runs before they leave the lists.
+    private static bool _toastChecked;
+    private static string? _toastText;
+
+    /// <summary>Live preview step 2: plants no block covers any more come back now, visible and solid, unless held back.</summary>
+    private static void ReturnLive()
+    {
+        if (!Hooks.Collide.On)
+            return;
+        if (Interlocked.Read(ref _toastAt) != 0 && !_toastChecked)
+        {
+            _toastText = GiveBack.VehicleCheck();
+            _toastChecked = true;
+        }
+        var back = GiveBack.TakeReturning();
+        if (back.Count == 0)
+            return;
+        foreach (var (flora, id) in back)
+        {
+            flora.DestroyedFloraItems.Remove(id);
+            GiveBack.Unmark(flora, id);
+        }
+        Preview.ReturnLive(back.Select(b => b.Id).ToList());
+        Log.Write($"Given back live: {back.Count} plants off the destroyed list (collision and pictures follow in the world's step).");
+    }
+
+    // ------------------------------------------------------------ players after loading
+
+    private const double UnstickSeconds = 120;
+    private static long _loadedAt;
+    private static readonly HashSet<Entity> _unstickSectors = new(), _unstickBoulders = new();
+
+    /// <summary>Players, only in the first minutes after loading.</summary>
+    private static List<(Entity Entity, WorldTransform At)> People(Session server)
+    {
+        var people = new List<(Entity Entity, WorldTransform At)>();
+        if (Stopwatch.GetElapsedTime(_loadedAt).TotalSeconds > UnstickSeconds)
+            return people;
+        foreach (Entity e in server.GetEntitiesOfType<CharacterComponent>())
+            if (e.TryGet<WorldTransformComponent>() is { } t)
+                people.Add((e, t.WorldTransform));
+        return people;
+    }
+
+    /// <summary>
+    /// After loading, a player standing inside something that came back (a solid plant or a big boulder) is moved
+    /// gently beside it: standing still, no damage. Each flora sector and boulder is looked at once, when it appears.
+    /// </summary>
+    private static void Unstick(Session server, List<(Entity Entity, WorldTransform At)> people)
+    {
+        people.RemoveAll(p => Obstacles.InAnyGrid(p.At.Position, 0.3f));   // in a seat or inside a structure: left alone
+        if (people.Count == 0)
+            return;
+        foreach (Entity sector in server.GetEntitiesOfType<PlanetFloraSectorPhysicsComponent>())
+        {
+            if (_unstickSectors.Contains(sector) || sector.TryGet<PlanetFloraSectorPhysicsComponent>()?.Builder is not { } builder
+                || sector.TryGet<FloraSectorComponent>()?.PlanetFlora is not PlanetFloraServerComponent flora)
+                continue;
+            _unstickSectors.Add(sector);
+            WorldTransform planet = flora.Entity.Get<WorldTransformComponent>().WorldTransform;
+            object? definitions = ItemDefinitions!.GetValue(flora);
+            var instances = builder.Instances;
+            for (int i = 0; i < instances.Count; i++)
+            {
+                FloraItemInstance item = instances[i];
+                Vector3D position = WorldTransform.Transform((Vector3D)item.Transform.Position, planet);
+                if (!people.Any(p => (p.At.Position - position).LengthSquared() < 30 * 30))
+                    continue;
+                FloraItemId id = item.FloraItemId;
+                if (builder.RemovedInstances.Contains(item.Index) || flora.DestroyedFloraItems.Contains(id) || flora.SpawnedFloraPrefabs.Contains(id))
+                    continue;
+                var definition = (FloraItemDefinition)GetDefinition!.Invoke(builder, [item])!;
+                if (!definition.HasCollider)
+                    continue;   // soft flora: nothing to be stuck in
+                BoundingBoxD box = ((BoundingBox)CalculateBoundingBox!.Invoke(item, [definitions])!).Transform((MatrixD)planet);
+                Vector3 half = (Vector3)(box.Max - box.Min) * 0.5f;
+                if (_active.Any(p => p.Zone!.Solid && p.Zone.Contains(box.Center, half, p.Zone.Distance)))
+                    continue;   // a block clears it again in a moment
+                Obstacles.Column column = ColumnOf(definition, item, planet, box);
+                for (int k = 0; k < people.Count; k++)
+                    if (Obstacles.Inside(column, people[k].At.Position))
+                        people[k] = (people[k].Entity, MoveAside(people[k].Entity, people[k].At, column, "a plant that came back"));
+            }
+        }
+        foreach (Entity e in server.GetEntitiesOfType<PlanetEntityComponent>())
+        {
+            if (_unstickBoulders.Contains(e) || e.TryGet<PlanetEntityComponent>() is not { Id: not null } boulder
+                || e.TryGet<VoxelStorageComponentBase>() is not { Storage: not null } voxels)
+                continue;
+            _unstickBoulders.Add(e);
+            if (!GiveBack.BoulderCameBack(boulder.Id.Value))
+                continue;
+            Obstacles.Column column = BoulderColumn(boulder, voxels.ComputeCenteredTransform().Position, voxels.Storage.Size.X * voxels.VoxelSize);
+            for (int k = 0; k < people.Count; k++)
+                if (Obstacles.Inside(column, people[k].At.Position))
+                    people[k] = (people[k].Entity, MoveAside(people[k].Entity, people[k].At, column, "a big boulder that came back"));
+        }
+    }
+
+    /// <summary>Sets the player down on the nearest free spot beside the column (no grid there), standing still.</summary>
+    private static WorldTransform MoveAside(Entity person, WorldTransform at, Obstacles.Column c, string what)
+    {
+        var up = (Vector3D)c.Up;
+        Vector3D axis = c.Base + up * Vector3D.Dot(at.Position - c.Base, up);
+        Vector3D away = at.Position - axis;
+        away -= up * Vector3D.Dot(away, up);
+        if (away.LengthSquared() < 1e-4)
+            away = Vector3D.Cross(up, Math.Abs(up.X) < 0.9 ? new Vector3D(1, 0, 0) : new Vector3D(0, 0, 1));
+        var dir = (Vector3)Vector3D.Normalize(away);
+        foreach (int degrees in (int[])[0, 45, -45, 90, -90, 135, -135, 180])
+        {
+            Vector3 turned = Quaternion.CreateFromAxisAngle(c.Up, degrees * MathF.PI / 180) * dir;
+            // Half a metre up, so the feet are not in the ground; the drop does no harm.
+            Vector3D spot = axis + (Vector3D)(turned * (c.Radius + 0.8f)) + up * 0.5;
+            if (Obstacles.InAnyGrid(spot, 0.5f))
+                continue;
+            try
+            {
+                person.Data.Teleport(new WorldTransform(spot, at.Orientation));
+                person.Data.TryWrite<RigidBodyData>(default);
+                Log.Write($"Moved a player out of {what}: {(spot - at.Position).Length():F1} m to the side, standing still.");
+                return new WorldTransform(spot, at.Orientation);
+            }
+            catch (Exception ex)
+            {
+                Log.Write($"Could not move a player out of {what}: {ex.Message}");
+                return at;
+            }
+        }
+        Log.Write($"A player is inside {what}, but there is no free spot beside it: left where it is.");
+        return at;
     }
 
     // ------------------------------------------------------------ terminal page
@@ -555,7 +744,13 @@ internal static class Clearing
 
     public static PanelInfo Read(EntityId id)
     {
-        FunctionalBlockComponent? block = Find(id)?.TryGet<FunctionalBlockComponent>();
+        Entity? entity = Find(id);
+        PanelInfo info = ReadState(entity?.TryGet<FunctionalBlockComponent>());
+        return info.IsPanel ? info with { Pending = Preview.PendingOf(entity!) } : info;
+    }
+
+    private static PanelInfo ReadState(FunctionalBlockComponent? block)
+    {
         if (block == null || block.Definition.Guid != BlockPack.BlockId)
             return default;
         ClearSettings settings = SettingsOf(block);

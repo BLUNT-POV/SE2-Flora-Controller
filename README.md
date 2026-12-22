@@ -15,8 +15,9 @@ It removes Solid flora (trees, plants, rocks, boulders) and Soft flora (bushes, 
 It can be placed by itself to clear a specified range and does not require power. Or, if placed on a structure it will clear around the entire building to the set range.
 
 - **Works by itself:** place the block, check the range, press Activate: it clears 20 m around.
-- **You set how far:** 1 to 125 m.
-- **You see how far:** switch Show Range ON and a dark blue ring on the ground shows where the range ends.
+- **Nothing happens until Activate:** the slider and Solid / Soft / Both only preview. Press Activate to make it so, and again after any later change.
+- **You set how far:** 0 to 125 m (0 + Activate gives everything back).
+- **You see how far:** switch Show Preview ON and a dark blue ring on the ground shows where the range ends; the plants that would go vanish live.
 - **You set what goes:** solid flora, soft flora, or both.
 - **It can be undone:** what the block no longer covers is back after you save and reload.
 - **The ground is never changed.**
@@ -41,7 +42,7 @@ and the `FloraController` folder in the same folder as `SE2FloraController.dll`;
   put its path there instead).
 
 In game: load a COPY of a world and place a Flora Controller on a base or on the ground (build menu, Automation, Inputs).
-It starts clearing at once.
+Set it up, then press Activate.
 
 ## Settings
 
@@ -51,19 +52,19 @@ Open the block's terminal and select the Flora Controller in the list. The FLORA
 
 | Setting | Choices | New block |
 |---|---|---|
-| **Activate / De-Activate** | Clears, or stops clearing | De-Activate: check the range first, then press Activate |
+| **Activate** | At the bottom of the box: makes the preview real and turns Show Preview off. Press it again after any change. "Changes not activated yet" shows while a change waits | De-Activated: check the range first, then press Activate |
 | **Remove Flora Type** | **Solid:** trees, rocks and boulders. **Soft:** bushes, ferns, flowers and tall grass. **Both** | Solid |
-| **Distance** | 1 to 125 m: slide, use - and +, or type a number and press Enter | 20 m |
-| **Show Range** | ON / OFF: a ring on the ground shows how far it reaches | OFF |
-| **GPS** | OFF / ON, right of Activate: the block shows as a marker on your HUD (the game's own Show on HUD switch) | OFF |
-| **Overhead View** | ON / OFF: the whole range from straight above, where you can also set the distance | OFF |
+| **Distance** | 0 to 125 m: slide, use - and +, or type a number and press Enter. 0 + Activate gives everything back | 20 m |
+| **Show Preview** | ON / OFF: a ring on the ground shows how far it reaches, and the plants that would go vanish (see Live preview) | OFF |
+| **GPS** | OFF / ON, top right of the box: the block shows as a marker on your HUD (the game's own Show on HUD switch) | OFF |
+| **Overhead View** | ON / OFF: the whole range from straight above, where you can also preview the distance and Solid / Soft / Both. Needs Show Preview ON (greyed out without it) | OFF |
 
 The box also shows how many plants this block keeps cleared, and how many it let go that come back after you save and reload.
 
 ## The range ring
 
-Switch **Show Range** ON and a thick dark blue ring lies on the ground where the range ends, plus a small patch of blue net
-where a block by itself stands, so you can find it. It follows the terrain and moves with the slider; clearing starts when you let go. It shows also when the block is De-Activated,
+Switch **Show Preview** ON and a thick dark blue ring lies on the ground where the range ends, plus a small patch of blue net
+where a block by itself stands, so you can find it. It follows the terrain and moves with the slider; nothing is cleared until you press Activate. It shows also when the block is De-Activated,
 so you can set the distance first.
 
 The distance is measured outwards from the block or structure, on every side. A block by itself at 125 m covers 250 m across.
@@ -75,6 +76,17 @@ The distance is measured outwards from the block or structure, on every side. A 
 - A plant on the line can still be cleared: its whole width counts.
 - No net on ships, and none away from a planet.
 
+### Live preview
+
+With **Show Preview** ON (also from Overhead View, which needs it), moving the slider or switching Solid / Soft / Both shows the result at once:
+plants inside the new range vanish, plants the block would give back appear again. Nothing is real until you press **Activate**.
+
+- First step, for testing: the preview changes only the pictures. A plant hidden in the preview still blocks you, and a plant
+  shown again in the preview has nothing to bump into. After Activate, plants the block gives back return on the next load, as before.
+- The preview, ring included, stays while you are inside the ring, also with the terminal closed. Leave the ring and a 30 second countdown
+  shows on screen; walk back in and it stops. At 0 everything is back to the last Activated setting.
+- Saves keep only the Activated setting, never a preview. Only you see the preview.
+
 ### From above
 
 <img src="images/overhead-before.webp" alt="Overhead View before clearing: forest inside the ring" width="400"> <img src="images/overhead-after.webp" alt="Overhead View after clearing at 125 m: the ring is clear" width="400">
@@ -84,17 +96,17 @@ A block by itself at 125 m, before and after clearing: the dark blue ring is the
 Switch **Overhead View** ON and you see the net from straight above the block, in about a second. The camera stays
 at one fixed height, 300 m above the block (higher for a wide or tall structure). The top of the screen is the way you were facing.
 
-- The bar at the bottom sets the distance: slide, use - and +, or type the exact number and press Enter. The net follows at
-  once; clearing starts when you let go.
+- The bar at the bottom previews Solid / Soft / Both and the distance: slide, use - and +, or type the exact number and press Enter. The net follows at
+  once; the plants change when you let go. Nothing is real until you press Activate in the settings.
 - **Esc**, or the **ESC** button in the bar, returns to the settings. You cannot move, build or use tools until then.
 - Only the net, the border and the bar are on the screen. Your HUD is back as it was when you leave.
-- Other Flora Controllers whose area touches this one are part of the net, also when their Show Range is OFF.
-- The net shows through the trees here. If Show Range was OFF, the net goes away again when you go back.
+- Other Flora Controllers whose area touches this one are part of the net, also when their Show Preview is OFF.
+- The net shows through the trees here. If Show Preview was OFF, the net goes away again when you go back.
 - The camera does not move: no flying, zooming or turning.
 
 ## Took too much away?
 
-Slide the distance down (or go from Both to Solid or Soft, De-Activate the block or remove it), then **save and reload**: what
+Slide the distance down (or go from Both to Solid or Soft, slide to 0, or remove the block), press **Activate**, then **save and reload**: what
 the block no longer covers is back. Below: 125 m reduced to 20 m; the box counts what comes back.
 
 <img src="images/undo-settings.webp" alt="Settings box after reducing to 20 m: coming back after save and reload" width="400"> <img src="images/undo-overhead.webp" alt="Overhead View at 20 m after save and reload: the forest is back outside the ring" width="400">

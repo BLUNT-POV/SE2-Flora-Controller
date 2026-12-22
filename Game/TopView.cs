@@ -39,7 +39,7 @@ internal static class TopView
     private const double OverTop = 5;       // metres the camera stays above the structure's highest point
 
     /// <summary>What to look at. Top, Wide: metres the structure sticks out above the block and to the sides.</summary>
-    internal sealed record Target(string Name, Vector3D Block, Vector3 Up, double Top, double Wide, RangeLook Look);
+    internal sealed record Target(string Name, Vector3D Block, Vector3 Up, double Top, double Wide, RangeLook Look, int Distance, bool Solid, bool Soft);   // Distance, Solid, Soft: the preview (or the setting) when it opens
 
     private sealed class View
     {
@@ -81,7 +81,7 @@ internal static class TopView
             else
                 Log.Write("Top view: the open terminal was not found, Esc will go back to the game instead.");
             world.SessionComponents.Components.OfType<SessionInGameUISessionComponent>().First().CloseTerminalScreen();
-            var screen = (ScreenHandle)screens.CreateScreen<TopViewScreen>(new TopViewModel(target.Look.Distance), showCursor: true, waitForResources: false);
+            var screen = (ScreenHandle)screens.CreateScreen<TopViewScreen>(new TopViewModel(target.Distance, target.Solid, target.Soft), showCursor: true, waitForResources: false);
             view.Screen = screen;
             // The game's own switch for everything on the screen, markers included; this screen is exempt (IAlwaysVisible).
             IScreenManager all = Singleton<VRageCore>.Instance.Engine.Get<UIEngineComponent>().ScreenManager;
@@ -265,10 +265,15 @@ public sealed class TopViewScreen : ScreenView, IAlwaysVisible
     private readonly Border _fill, _track;
     private readonly TextBox _text;
     private int _metres;
-    private bool _dragging;
+    private bool _dragging, _solid = true, _soft;
+    private readonly Button _solidButton, _softButton, _bothButton;
 
     public TopViewScreen()
     {
+        // Solid / Soft / Both, like the terminal's: only a preview until Activate.
+        _solidButton = FloraPanel.MakeButton("Solid", () => Kinds(true, false));
+        _softButton = FloraPanel.MakeButton("Soft", () => Kinds(false, true));
+        _bothButton = FloraPanel.MakeButton("Both", () => Kinds(true, true));
         _fill = new Border { Background = new SolidColorBrush(Color.FromRgb(110, 200, 90)), HorizontalAlignment = HorizontalAlignment.Left, CornerRadius = new CornerRadius(3) };
         _track = new Border
         {
@@ -314,6 +319,7 @@ public sealed class TopViewScreen : ScreenView, IAlwaysVisible
         var max = new TextBlock { Text = $"/ {ClearSettings.MaxDistance} m", VerticalAlignment = VerticalAlignment.Center };
         _text.Bind(TextBox.FontSizeProperty, max.GetObservable(TextBlock.FontSizeProperty));
         StackPanel row = FloraPanel.Row(
+            _solidButton, _softButton, _bothButton,
             FloraPanel.MakeButton("-", () => Set(_metres - 1, letGo: true), 30), _track,
             FloraPanel.MakeButton("+", () => Set(_metres + 1, letGo: true), 30), _text, max,
             FloraPanel.MakeButton("ESC", () => TopView.Leave("the ESC button was pressed")));
@@ -334,7 +340,14 @@ public sealed class TopViewScreen : ScreenView, IAlwaysVisible
             return;
         model.Finish = Typed;
         _metres = model.Distance;
+        (_solid, _soft) = (model.Solid, model.Soft);
         Draw();
+    }
+
+    private void Kinds(bool solid, bool soft)
+    {
+        (_solid, _soft) = (solid, soft);
+        Set(_metres, letGo: true);
     }
 
     /// <summary>Enter, or a click elsewhere.</summary>
@@ -350,13 +363,16 @@ public sealed class TopViewScreen : ScreenView, IAlwaysVisible
     {
         _metres = Math.Clamp(metres, ClearSettings.MinDistance, ClearSettings.MaxDistance);
         Draw();
-        RangePreview.ViewDistance(_metres, letGo);
+        RangePreview.ViewDistance(_metres, _solid, _soft, letGo);
     }
 
     private void Draw()
     {
         _text.Text = _metres.ToString();
         _fill.Width = TrackWidth * FloraPanel.PlaceOf(_metres);
+        FloraPanel.Mark(_solidButton, _solid && !_soft);
+        FloraPanel.Mark(_softButton, !_solid);
+        FloraPanel.Mark(_bothButton, _solid && _soft);
     }
 }
 
@@ -364,11 +380,14 @@ public sealed class TopViewScreen : ScreenView, IAlwaysVisible
 public sealed class TopViewModel : ScreenViewModel
 {
     internal int Distance { get; }
+    internal bool Solid { get; }
+    internal bool Soft { get; }
     internal Action? Finish;   // a typed number counts without Enter too
 
-    internal TopViewModel(int distance)
+    internal TopViewModel(int distance, bool solid, bool soft)
     {
         Distance = distance;
+        (Solid, Soft) = (solid, soft);
         AllowsInputBelowUI = false;
         AllowsInputFromLowerScreens = false;
         InitializeInputContext();

@@ -6,7 +6,7 @@ namespace SE2FloraController.Game;
 [FeatureDeclarations]
 internal static class Hooks
 {
-    public static Feature Main = null!, Debris = null!, Boulders = null!, Panel = null!, Undo = null!, Range = null!, Above = null!;
+    public static Feature Main = null!, Debris = null!, Boulders = null!, Panel = null!, Undo = null!, Range = null!, Above = null!, Preview = null!, Collide = null!;
 
     public static void Declare()
     {
@@ -49,6 +49,30 @@ internal static class Hooks
             f.Postfix("Keen.VRage.DCS.Scenes.Scene", "Tick", typeof(RangePreview), nameof(RangePreview.ScenePostfix));
             f.Postfix("Keen.Game2.Client.GameSystems.UI3D.UI3DSessionComponent", "UpdateTransform", typeof(RangePreview), nameof(RangePreview.DrawPostfix));
         }, Main);
+
+        // Step 1 of the live preview: plants vanish / come back as pictures only, on this PC (Game\Preview.cs).
+        Preview = Feature.Define("Live preview (pictures)", f =>
+        {
+            Game.Preview.Sectors = f.NeedField("Keen.VRage.Voxels.Components.Flora.PlanetFloraComponent", "_sectors");
+            Game.Preview.RenderSector = f.NeedField("Keen.VRage.Voxels.Client.Storage.Planet.PlanetEnvironment.LogicalFloraClientSector", "_renderSector");
+            f.NeedMethod("Keen.VRage.Render.Contracts.FloraSectorEntity", "AddInstance");
+            f.NeedMethod("Keen.VRage.Render.Contracts.FloraSectorEntity", "RemoveInstance");
+        }, Range);
+
+        // Step 2: collision goes and comes back with the picture; plants given back on Activate come back live (Game\Collision.cs).
+        Collide = Feature.Define("Live preview (collision)", f =>
+        {
+            const string physics = "Keen.VRage.Voxels.Components.Flora.PlanetFloraSectorPhysicsComponent";
+            const string builder = "Keen.VRage.Voxels.Storage.Planet.PlanetEnvironment.LogicalFloraSectorObjectBuilder";
+            Collision.PhysicsData = f.NeedField(builder, "_instanceIdsToPhysicsData");
+            Collision.IndexToSub = f.NeedField(physics, "_instanceIndexToSubCollider");
+            Collision.SubToData = f.NeedField(physics, "_subColliderToData");
+            Collision.Materialized = f.NeedField(physics, "_materializedSubSectors");
+            Collision.InGrid = (System.Reflection.MethodInfo?)f.NeedMethod(builder, "IsBoundsInPhysicsGrid");
+            Collision.GridCell = (System.Reflection.MethodInfo?)f.NeedMethod(builder, "GetReadOnlyPhysicsCell");
+            Collision.Environment = System.Type.GetType(builder + ", VRage.Voxels")?.GetProperty("PlanetEnvironment", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+            Game.Preview.ClientRemoved = f.NeedField("Keen.VRage.Voxels.Client.Components.PlanetFloraClientComponent", "_removedItems");
+        }, Preview);
 
         Above = Feature.Define("Net from above", f =>
         {
