@@ -178,8 +178,8 @@ The code in `SE2Core` comes from Keen Software House's prototype-engineers skill
 
 ## Build from source
 
-The project also needs the shared `SE2Ecosystem` folder next to this one (one small file, `HudScale.cs`, that lets the mods share
-the HUD size). It is not in this repository.
+The `SE2Ecosystem` folder holds code shared with the other mods (one small file, `HudScale.cs`, that lets the mods share
+the HUD size).
 
 The compiled block (`Block\pack`) is not in this repository, because it is made from the game's own
 Remote Controller model. `build-block.sh` makes it from the Space Engineers 2 Mod SDK; it also needs

@@ -64,10 +64,25 @@
        its build rules, including the game-boundary check. -->
   <Import Project="SE2Core\SE2Core.targets" Condition="Exists('SE2Core\SE2Core.targets')" />
 
-  <!-- Shared with the user's other mods (GPS HUD Control sets the HUD size, the others follow it). -->
-  <ItemGroup>
-    <Compile Include="..\SE2Ecosystem\*.cs" Link="SE2Ecosystem\%(Filename)%(Extension)" />
-  </ItemGroup>
+  <!-- Ecosystem: SE2Ecosystem\ in this repo is a COPY, so a fresh clone builds by itself. When the master folder
+       ..\SE2Ecosystem exists, every build makes this copy match it. Edit the master, never the copy. -->
+  <Target Name="SyncEcosystem" BeforeTargets="BeforeBuild" Condition="Exists('$(MSBuildProjectDirectory)\..\SE2Ecosystem')">
+    <ItemGroup>
+      <_EcoMaster Include="$(MSBuildProjectDirectory)\..\SE2Ecosystem\*.cs" />
+      <_EcoOld Include="$(MSBuildProjectDirectory)\SE2Ecosystem\*.cs"
+               Exclude="@(_EcoMaster->'$(MSBuildProjectDirectory)\SE2Ecosystem\%(Filename)%(Extension)')" />
+    </ItemGroup>
+    <Error Condition="'@(_EcoMaster)' == ''" Text="..\SE2Ecosystem has no .cs files; the copy in this repo was left alone." />
+    <!-- Before the delete: a file taken out of the master must leave the compile list too. -->
+    <ItemGroup>
+      <Compile Remove="SE2Ecosystem\*.cs" />
+    </ItemGroup>
+    <Delete Files="@(_EcoOld)" />
+    <Copy SourceFiles="@(_EcoMaster)" DestinationFolder="$(MSBuildProjectDirectory)\SE2Ecosystem" SkipUnchangedFiles="true" />
+    <ItemGroup>
+      <Compile Include="SE2Ecosystem\*.cs" />
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
     <PackageReference Include="Lib.Harmony" Version="2.3.6" />
