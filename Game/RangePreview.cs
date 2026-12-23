@@ -36,7 +36,8 @@ namespace SE2FloraController.Game;
 internal static class RangePreview
 {
     private static readonly ColorSRGB NetColor = new(0x78, 0xdc, 0xff), BorderColor = new(0x0c, 0x3f, 0x78);
-    private const float NetWidth = 1.3f, BorderWidth = 5;
+    private static readonly ColorSRGB WayColor = new(0xff, 0x30, 0x30);   // vehicles and blocks in the way
+    private const float NetWidth = 1.3f, BorderWidth = 5, WayWidth = 3;
     private const double StepMs = 2, HurryMs = 4;           // reading ground, per step of the world
     private const long KeepMs = 120_000;       // ground stays in memory this long after the last look
 
@@ -144,6 +145,9 @@ internal static class RangePreview
     /// <summary>For the live preview: is the preview to be seen for this block (Show Preview on; Overhead View needs it on)? Server world's step.</summary>
     internal static bool ShowsPreview(Entity block) => _on.Contains(block);
 
+    /// <summary>The blocks with Show Preview on and the structure each is on (distance 0). Any thread (Game/InTheWay.cs).</summary>
+    internal static volatile (Entity Block, Zone Structure)[] Showing = [];
+
     /// <summary>The structure the block is on, right now; null if it is not fixed in place. Server world's step.</summary>
     internal static Zone? OutlineNow(Entity entity)
     {
@@ -169,6 +173,7 @@ internal static class RangePreview
         _dead = Sessions.Server ?? Sessions.Client;
         _selected = null;
         _pictures = [];
+        Showing = [];
         Preview.Stop();
     }
 
@@ -200,6 +205,7 @@ internal static class RangePreview
             _open = default;
             _selected = null;
             _pictures = [];
+            Showing = [];
             _view = null;
             _viewAsk = null;
             _viewClosed = false;
@@ -263,6 +269,7 @@ internal static class RangePreview
                 if (s.Zone is not { } old || old.Origin != zone.Origin || !old.Cells.AsSpan().SequenceEqual(zone.Cells))
                     s.Zone = zone;
             }
+        Showing = _on.Where(b => _shown.GetValueOrDefault(b) is { Fixed: true, Zone: not null }).Select(b => (b, _shown[b].Zone!)).ToArray();
         try
         {
             WatchView(world, now);
@@ -696,7 +703,7 @@ internal static class RangePreview
     /// <summary>Harmony postfix on UI3DSessionComponent.UpdateTransform (the only moment when lines can be drawn in the world).</summary>
     public static void DrawPostfix(UI3DSessionComponent __instance)
     {
-        if (_pictures.Length == 0)
+        if (_pictures.Length == 0 && InTheWay.Now is not { Lines.Length: > 0 })
             return;
         _ui = __instance;
         Hooks.Range.Run(_draw);
@@ -715,6 +722,8 @@ internal static class RangePreview
             Lines(ui, look.Net, NetColor, NetWidth, depth);
             Lines(ui, look.Border, BorderColor, BorderWidth, depth);
         }
+        if (InTheWay.Now is { } way)   // seen through everything: it has to be found
+            Lines(ui, way.Lines, WayColor, WayWidth, UI3DSessionComponent.DepthBehavior.Both);
         double ms = Stopwatch.GetElapsedTime(t0).TotalMilliseconds;
         long now = Environment.TickCount64;
         if (now - _lastMs > 500)

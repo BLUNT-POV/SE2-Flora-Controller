@@ -1,4 +1,5 @@
 using System.Reflection;
+using Keen.VRage.DCS.ObjectBuilders;
 using Keen.VRage.Library.Mathematics;
 using Keen.VRage.Voxels.Components;
 using Keen.VRage.Voxels.Components.Flora;
@@ -35,7 +36,7 @@ internal static class GiveBack
     }
 
     /// <summary>One block's list: plants it keeps away, and plants it let go that come back on the next load.</summary>
-    public readonly record struct Counts(int Cleared, int Returning);
+    public readonly record struct Counts(int Cleared, int Returning, int Solid = 0);   // Solid: how many of Cleared are trees and rocks
 
     /// <summary>
     /// The marker of a waiting plant: the same sector with a negative number. The game counts its
@@ -70,6 +71,31 @@ internal static class GiveBack
         public required Vector3D Center;
         public required Obstacles.Column Column;
         public required bool Return;
+        public float Size;
+        public EntityObjectBuilder? Recipe;   // to spawn it live again (Game\BoulderReturn.cs)
+    }
+
+    /// <summary>One of our big boulders, as BoulderReturn sees it.</summary>
+    public readonly record struct OwnedBoulder(PlanetEnvironmentServerComponent Environment, object Id, Vector3D Center, float Size, EntityObjectBuilder? Recipe);
+
+    private static OwnedBoulder Owned(Boulder b) => new(b.Environment, b.Id, b.Center, b.Size, b.Recipe);
+
+    /// <summary>Every big boulder cleared since the load.</summary>
+    public static List<OwnedBoulder> AllBoulders()
+    {
+        lock (_lock) return _boulders.Select(Owned).ToList();
+    }
+
+    /// <summary>Activate: takes off the list every big boulder no block covers now and nothing holds back. The caller brings them back live.</summary>
+    public static List<OwnedBoulder> TakeReturningBoulders()
+    {
+        lock (_lock)
+        {
+            var back = _boulders.Where(b => b.Return && Obstacles.HeldBy(b.Column) == null).ToList();
+            foreach (Boulder b in back)
+                _boulders.Remove(b);
+            return back.Select(Owned).ToList();
+        }
     }
 
     /// <summary>Big boulders a save let come back, for moving players out of them after loading. Kept across loads.</summary>
@@ -147,14 +173,16 @@ internal static class GiveBack
             return;
         }
         Counts c = _counts.GetValueOrDefault(p.Block);
-        _counts[p.Block] = p.Covered ? c with { Cleared = c.Cleared + n } : c with { Returning = c.Returning + n };
+        _counts[p.Block] = p.Covered ? c with { Cleared = c.Cleared + n, Solid = c.Solid + (p.Spot.Solid ? n : 0) } : c with { Returning = c.Returning + n };
     }
 
-    public static void BoulderRemoved(PlanetEnvironmentServerComponent environment, object id, Vector3D center, Obstacles.Column column)
+    public static void BoulderRemoved(PlanetEnvironmentServerComponent environment, object id, Vector3D center, Obstacles.Column column,
+        float size, EntityObjectBuilder? recipe)
     {
         lock (_lock)
         {
-            _boulders.Add(new Boulder { Environment = environment, Id = id, Center = center, Column = column, Return = false });
+            _boulders.RemoveAll(b => ReferenceEquals(b.Environment, environment) && Equals(b.Id, id));
+            _boulders.Add(new Boulder { Environment = environment, Id = id, Center = center, Column = column, Return = false, Size = size, Recipe = recipe });
             _returnedBoulders.Remove(id);
             Grow(center);
         }
@@ -162,30 +190,18 @@ internal static class GiveBack
 
     private static string Where(Obstacles.Column c) => $"({c.Base.X:F0}, {c.Base.Y:F0}, {c.Base.Z:F0})";
 
-    /// <summary>
-    /// After Activate (engine thread): is a vehicle within 10 m of a solid item (tree, rock, big boulder) that
-    /// comes back on the next load? Then the toast text, else null. Soft flora never toasts.
-    /// </summary>
-    public static string? VehicleCheck()
+    /// <summary>The trees and rocks this block keeps cleared now (Game\InTheWay.cs).</summary>
+    public static List<(Spot Spot, Obstacles.Column Column)> SolidOf(object block)
     {
         lock (_lock)
-        {
-            foreach (var list in _plants.Values)
-                foreach (Plant p in list.Values)
-                    if (!p.Covered && p.Spot.Solid && Obstacles.HeldBy(p.Column) == null && Obstacles.VehicleNear(p.Column) is { } v)
-                        return Toast(v, $"solid plant at {Where(p.Column)}");
-            foreach (Boulder b in _boulders)
-                if (b.Return && Obstacles.HeldBy(b.Column) == null && Obstacles.VehicleNear(b.Column) is { } v)
-                    return Toast(v, $"big boulder at {Where(b.Column)}");
-            Log.Write("Activate: no vehicle within 10 m of a returning solid item, no toast.");
-            return null;
-        }
+            return _plants.Values.SelectMany(l => l.Values).Where(p => p.Covered && p.Spot.Solid && ReferenceEquals(p.Block, block)).Select(p => (p.Spot, p.Column)).ToList();
+    }
 
-        static string Toast(string vehicle, string what)
-        {
-            Log.Write($"Activate: toast, {vehicle} is within 10 m of a returning {what}.");
-            return "Vehicle in the area: move it out before saving.";
-        }
+    /// <summary>The trees and rocks around this structure that no block clears any more and that wait for their spot to be free (Game/InTheWay.cs).</summary>
+    public static List<(Spot Spot, Obstacles.Column Column)> WaitingAround(Zone structure)
+    {
+        lock (_lock)
+            return _plants.Values.SelectMany(l => l.Values).Where(p => !p.Covered && p.Spot.Solid && structure.MayTouch(p.Spot.Center, p.Spot.Half.Length() + ClearSettings.MaxDistance)).Select(p => (p.Spot, p.Column)).ToList();
     }
 
     /// <summary>
@@ -276,11 +292,17 @@ internal static class GiveBack
         {
             if (DeletedEntities!.GetValue(ob) is not HashSet<PlanetEntityId> saved)
                 return;
+            foreach (PlanetEntityId live in BoulderReturn.LiveIn(__instance))
+                saved.Add(live);   // stands only in a preview: still deleted until Activate
             int n = 0, kept = 0;
             foreach (Boulder b in _boulders)
             {
-                if (!b.Return || !ReferenceEquals(b.Environment, __instance))
+                if (!ReferenceEquals(b.Environment, __instance))
                     continue;
+                if (!b.Return)
+                {
+                    continue;
+                }
                 if (Obstacles.HeldBy(b.Column) is { } holder)
                 {
                     saved.Add((PlanetEntityId)b.Id);

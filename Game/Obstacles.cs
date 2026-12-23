@@ -17,13 +17,13 @@ namespace SE2FloraController.Game;
 /// - stations (grids built fixed in place) and Flora Controller blocks (on anything) hold an item back
 ///   while one of their blocks is inside the item's column, 0 m gap;
 /// - vehicles (every other grid, locked by landing gear or not) never hold anything: they only
-///   trigger the toast on Activate when within 10 m of a returning solid item;
+///   give a warning before Activate when within 10 m of a returning solid item (Game\InTheWay.cs);
 /// - players never hold anything.
 /// A save tests the items against the last look.
 /// </summary>
 internal static class Obstacles
 {
-    /// <summary>Metres looked at around each item; also the vehicle toast distance.</summary>
+    /// <summary>Metres looked at around each item; also the vehicle warning distance.</summary>
     public const float Near = 10;
 
     /// <summary>Where an item stands, upright: ground point, up (away from the planet), footprint radius, height.</summary>
@@ -75,7 +75,10 @@ internal static class Obstacles
     private static readonly Dictionary<Entity, (int Version, (Vector3, Vector3)[] Boxes, Vector3 Center, float Radius)> _shapes = new();
     private static volatile Thing[] _now = [];
 
-    public static void Reset() { _shapes.Clear(); _now = []; }
+    /// <summary>The previewed block the last look reached all around, or null: big boulders wait for it (Game\BoulderReturn.cs).</summary>
+    public static volatile object? LookedFor;
+
+    public static void Reset() { _shapes.Clear(); _now = []; LookedFor = null; }
 
     /// <summary>The station or Flora Controller block inside the item's column, or null. Any thread.</summary>
     public static string? HeldBy(Column c)
@@ -128,26 +131,89 @@ internal static class Obstacles
         return (p - (c.Base + (Vector3D)c.Up * along)).Length();
     }
 
-    private static bool Touches(Thing t, Column c, float gap)
+    private static bool Touches(Thing t, Column c, float gap) => Touched(t, c, gap, 0) >= 0;
+
+    /// <summary>
+    /// Which vehicles are near these items, how many items are kept away by blocks, and an outline (12 lines) of each
+    /// such vehicle as a whole and of each block in the way. Any thread.
+    /// </summary>
+    /// <param name="vehicles">False: only the blocks that keep something away.</param>
+    public static (HashSet<string> Near, int Held, List<(Vector3D At, Vector3D[] Lines)> Boxes) Check(List<Column> items, bool vehicles)
+    {
+        Thing[] things = _now;
+        var near = new HashSet<string>();
+        int heldItems = 0;
+        var marked = new HashSet<(Thing, int)>();
+        var boxes = new List<(Vector3D, Vector3D[])>();
+        foreach (Column c in items)
+        {
+            bool held = false;
+            foreach (Thing t in things)
+            {
+                if (t.Kind == Kind.Vehicle)
+                    continue;
+                for (int i = Touched(t, c, 0, 0); i >= 0; i = Touched(t, c, 0, i + 1))
+                {
+                    held = true;
+                    if (marked.Add((t, i)))
+                        boxes.Add(Outline(t, t.Boxes[i].Min, t.Boxes[i].Max));
+                }
+            }
+            if (held)
+            {
+                heldItems++;
+                continue;   // it does not come back: no danger to a vehicle
+            }
+            if (!vehicles)
+                continue;
+            foreach (Thing t in things)
+                if (t.Kind == Kind.Vehicle && !marked.Contains((t, -1)) && Touches(t, c, Near))
+                {
+                    marked.Add((t, -1));
+                    near.Add(t.Name);
+                    Vector3 min = new(float.MaxValue), max = new(float.MinValue);
+                    foreach (var (a, b) in t.Boxes) { min = Vector3.Min(min, a); max = Vector3.Max(max, b); }
+                    boxes.Add(Outline(t, min, max));
+                }
+        }
+        return (near, heldItems, boxes);
+    }
+
+    private static (Vector3D At, Vector3D[] Lines) Outline(Thing t, Vector3 min, Vector3 max)
+    {
+        Quaternion turn = Quaternion.Inverse(t.Inverse);
+        min -= new Vector3(0.05f);   // just outside its faces
+        max += new Vector3(0.05f);
+        Vector3D Corner(int i) => t.Origin + (Vector3D)(turn * new Vector3((i & 1) == 0 ? min.X : max.X, (i & 2) == 0 ? min.Y : max.Y, (i & 4) == 0 ? min.Z : max.Z));
+        var lines = new List<Vector3D>(24);
+        for (int i = 0; i < 8; i++)
+            for (int bit = 1; bit <= 4; bit <<= 1)
+                if ((i & bit) == 0) { lines.Add(Corner(i)); lines.Add(Corner(i | bit)); }
+        return (t.Origin + (Vector3D)(turn * ((min + max) * 0.5f)), lines.ToArray());
+    }
+
+    /// <summary>The first box, from this one on, inside the column (or within gap metres of it); -1: none.</summary>
+    private static int Touched(Thing t, Column c, float gap, int from)
     {
         double reach = t.BoundRadius + c.Bound + gap;
         if ((c.Middle - t.BoundCenter).LengthSquared() > reach * reach)
-            return false;
+            return -1;
         Vector3 a = t.Inverse * (Vector3)(c.Base - t.Origin), b = t.Inverse * (Vector3)(c.Top - t.Origin);
         float r = c.Radius + gap;
         Vector3 lo = Vector3.Min(a, b) - new Vector3(r), hi = Vector3.Max(a, b) + new Vector3(r);
         float length = (b - a).Length();
         float step = Math.Clamp(c.Radius, 0.25f, 1f);
         int n = Math.Min(200, (int)MathF.Ceiling(length / step));
-        foreach (var (min, max) in t.Boxes)
+        for (int k = from; k < t.Boxes.Length; k++)
         {
+            var (min, max) = t.Boxes[k];
             if (max.X < lo.X || max.Y < lo.Y || max.Z < lo.Z || min.X > hi.X || min.Y > hi.Y || min.Z > hi.Z)
                 continue;
             for (int i = 0; i <= n; i++)
                 if (BoxDistance(n == 0 ? a : Vector3.Lerp(a, b, (float)i / n), min, max) <= r)
-                    return true;
+                    return k;
         }
-        return false;
+        return -1;
     }
 
     private static float BoxDistance(Vector3 p, Vector3 min, Vector3 max)

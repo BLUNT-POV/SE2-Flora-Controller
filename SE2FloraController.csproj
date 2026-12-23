@@ -64,6 +64,11 @@
        its build rules, including the game-boundary check. -->
   <Import Project="SE2Core\SE2Core.targets" Condition="Exists('SE2Core\SE2Core.targets')" />
 
+  <!-- Shared with the user's other mods (GPS HUD Control sets the HUD size, the others follow it). -->
+  <ItemGroup>
+    <Compile Include="..\SE2Ecosystem\*.cs" Link="SE2Ecosystem\%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Lib.Harmony" Version="2.3.6" />
   </ItemGroup>

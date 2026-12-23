@@ -330,6 +330,11 @@ public sealed class TopViewScreen : ScreenView, IAlwaysVisible
             BorderThickness = new Thickness(1), BorderBrush = new SolidColorBrush(Color.FromArgb(90, 255, 255, 255)),
             Background = new SolidColorBrush(Color.FromArgb(220, 20, 22, 26)),
         };
+        // Ecosystem: the bar follows GPS HUD Control's HUD size, shrunk towards the bottom middle, where it stands.
+        double size = SE2Ecosystem.HudScale.Factor;
+        ((Border)Content).RenderTransformOrigin = new RelativePoint(0.5, 1, RelativeUnit.Relative);
+        ((Border)Content).RenderTransform = new ScaleTransform(size, size);
+        ScrollViewer.SetVerticalScrollBarVisibility(_text, Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled);   // never a scroll bar over the digits
         TakeOver();
         DataContextChanged += (_, _) => TakeOver();
     }

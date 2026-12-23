@@ -49,7 +49,7 @@ internal static class Clearing
     }
 
     /// <summary>For the terminal page.</summary>
-    internal readonly record struct PanelInfo(bool IsPanel, ClearSettings Settings, string Status, ClearSettings? Pending = null);   // Pending: a preview waiting for Activate
+    internal readonly record struct PanelInfo(bool IsPanel, ClearSettings Settings, string Status, ClearSettings? Pending = null, bool Held = false);   // Pending: a preview waiting for Activate; Held: blocks keep flora away (Show Preview on)
 
     private static readonly Dictionary<FunctionalBlockComponent, PanelState> _panels = new();
     private static PanelState[] _active = [];
@@ -76,16 +76,16 @@ internal static class Clearing
     }
 
     /// <summary>Harmony prefix: Exit to Windows. Never touch the world again.</summary>
-    public static void OnExitGame() { _stopped = true; Reset(); RangePreview.Stop(); TopView.Stop(); }
+    public static void OnExitGame() { _stopped = true; Reset(); BoulderReturn.Reset(); InTheWay.Clear(); RangePreview.Stop(); TopView.Stop(); }
 
     /// <summary>Harmony prefix: the world is about to be destroyed.</summary>
-    public static void OnUnloadAllScenes() { _deadServer = Sessions.Server; Reset(); RangePreview.Stop(); TopView.Stop(); }
+    public static void OnUnloadAllScenes() { _deadServer = Sessions.Server; Reset(); BoulderReturn.Reset(); InTheWay.Clear(); RangePreview.Stop(); TopView.Stop(); }
 
     private static void Reset()
     {
         _panels.Clear(); _known.Clear(); _active = []; _swept.Clear(); _queue.Clear();
         _current = null; _nextIndex = 0; _loggedCleared = 0; _session = null;
-        _loggedLists = ""; _blocks.Clear(); _adoptedWaiting = 0; _waiting = false; _searched.Clear();
+        _loggedLists = ""; _blocks.Clear(); _justSet.Clear(); _adoptedWaiting = 0; _waiting = false; _searched.Clear();
         lock (_wiped) _wiped.Clear();
     }
 
@@ -107,8 +107,8 @@ internal static class Clearing
         FindPanels(server);
         FindWaiting(server);
         var people = People(server);
-        Obstacles.Look(server, _blocks, people.Select(p => p.At.Position).ToList());
-        CheckToast();
+        LookAround(server);
+        Preview.LookInTheWay();
         Unstick(server, people);
         if (_oldDebris != _loggedOldDebris)
         {
@@ -133,6 +133,20 @@ internal static class Clearing
             _stepping = true;
             Singleton<VRageCore>.Instance.UpdateQueue.Enqueue(StepLoop, StepInterval);
         }
+    }
+
+    /// <summary>Stations and vehicles around the cleared items, just loaded players, a waiting preview and blocks just set.</summary>
+    private static void LookAround(Session server)
+    {
+        var points = People(server).Select(p => p.At.Position).ToList();
+        object? previewed = Preview.Reach(points);
+        foreach (Entity block in _justSet)
+            if (block.Scene != null && block.TryGet<WorldTransformComponent>() is { } at && RangePreview.OutlineNow(block) is { } structure)
+                Preview.AddReach(structure, points);
+        foreach (var (_, structure) in RangePreview.Showing)
+            Preview.AddReach(structure, points);
+        Obstacles.Look(server, _blocks, points);
+        Obstacles.LookedFor = previewed;
     }
 
     private static bool HasWork => _active.Length > 0 || _waiting;
@@ -181,7 +195,7 @@ internal static class Clearing
         }
         if (!changed)
         {
-            if (_blocks.Count < before)
+            if (_blocks.Count < before || _justSet.Count > 0)
                 CountReturning();   // a block that was Off is gone: its plants are on nobody's list now
             return;
         }
@@ -216,6 +230,7 @@ internal static class Clearing
     }
 
     private static readonly Dictionary<FunctionalBlockComponent, ClearSettings> _known = new();
+    private static readonly List<Entity> _justSet = new();   // blocks whose setting changed since the last ReturnLive
 
     /// <summary>
     /// Reads the block's settings. A block without any was just placed (defaults) or just renamed
@@ -229,7 +244,10 @@ internal static class Clearing
             block.DisplayName = settings.WriteTo(block.DisplayName.RawText);
         }
         if (_known.TryGetValue(block, out ClearSettings before) && before != settings)
+        {
             Log.Write($"Block set: {settings}.");
+            _justSet.Add(block.Entity);   // deleted boulders near it may come back (ReturnLive)
+        }
         _known[block] = settings;
         return settings;
     }
@@ -243,7 +261,7 @@ internal static class Clearing
         if (grid.Entity.TryGet<GridPhysicsComponent>()?.GridMotionType != BodyArgs.Motion.Static)
         {
             // Never on ships: they would mow down every forest they fly past.
-            state.Problem = "Not clearing: this block is not on a structure fixed in place.";
+            state.Problem = "This block is not on a structure fixed in place.";
             bool had = state.Zone != null;
             state.Zone = null;
             state.Signature = "";
@@ -282,6 +300,10 @@ internal static class Clearing
         Log.Write($"Zone on '{grid.DisplayName}': {blocks.Count} blocks, {cells.Length} boxes, {settings.Distance} m, {(!settings.Solid ? "soft flora only" : settings.Soft ? "solid and soft flora" : "solid flora only")}.");
         return true;
     }
+
+    /// <summary>What the block is really set to, no preview; De-Activated counts as 0 m.</summary>
+    internal static ClearSettings RealSettings(FunctionalBlockComponent block) =>
+        SettingsOf(block) is { On: true } settings ? settings : SettingsOf(block) with { Distance = 0 };
 
     /// <summary>For the live preview: does an Activated block other than this one keep the spot clear? Any thread (zones never change once made).</summary>
     internal static bool OthersCover(object block, GiveBack.Spot s)
@@ -547,17 +569,13 @@ internal static class Clearing
         foreach (Entity e in server.GetEntitiesOfType<PlanetEntityComponent>())
         {
             if (e.TryGet<PlanetEntityComponent>() is not { } boulder || boulder.IsDirty || boulder.IsManual || boulder.Id == null
-                || e.TryGet<VoxelStorageComponentBase>() is not { Storage: not null } voxels)
+                || e.TryGet<VoxelStorageComponentBase>() is not { Storage: not null } voxels
+                || BoulderReturn.IsLive(boulder.Id.Value))   // ours, standing in a waiting preview
                 continue;
-            Vector3D center = voxels.ComputeCenteredTransform().Position;
+            Vector3D center = BoulderMiddle(voxels);
             float size = voxels.Storage.Size.X * voxels.VoxelSize;
-            foreach (PanelState p in _active)
-            {
-                if (!p.Zone!.Solid || !p.Zone.MayTouch(center, 0) || !p.Zone.Contains(center, Vector3.Zero, p.Zone.Distance))
-                    continue;
+            if (BoulderCoveredBy(center) is { } p)
                 (hits ??= new()).Add((e, boulder, p, size, center));
-                break;
-            }
         }
         if (hits == null)
             return;
@@ -567,55 +585,53 @@ internal static class Clearing
                 continue;
             // The game's own handler for a boulder that was dug away completely: deletes it,
             // saves that it is gone, tells the clients.
+            var recipe = BoulderReturn.RecipeOf(environment, boulder.Id!.Value);   // before the delete forgets it
             BoulderDeleted!.Invoke(environment, [entity, boulder.Id!.Value]);
-            GiveBack.BoulderRemoved(environment, boulder.Id!.Value, center, BoulderColumn(boulder, center, size));
+            GiveBack.BoulderRemoved(environment, boulder.Id!.Value, center, BoulderColumn(boulder, center, size), size, recipe);
             panel.Boulders++;
             Log.Write($"Removed a {size:F0} m boulder.");
         }
     }
 
     /// <summary>A big boulder's column: its own footprint (the voxel body's size), ground to top.</summary>
-    private static Obstacles.Column BoulderColumn(PlanetEntityComponent boulder, Vector3D center, float size)
+    private static Obstacles.Column BoulderColumn(PlanetEntityComponent boulder, Vector3D center, float size) =>
+        BoulderColumn(boulder.ParentPlanet?.TryGet<WorldTransformComponent>()?.WorldTransform.Position ?? Vector3D.Zero, center, size);
+
+    /// <summary>The block whose area (Solid) has this boulder middle inside, or null.</summary>
+    private static PanelState? BoulderCoveredBy(Vector3D center)
     {
-        Vector3D planet = boulder.ParentPlanet?.TryGet<WorldTransformComponent>()?.WorldTransform.Position ?? Vector3D.Zero;
+        foreach (PanelState p in _active)
+            if (p.Zone!.Solid && p.Zone.MayTouch(center, 0) && p.Zone.Contains(center, Vector3.Zero, p.Zone.Distance))
+                return p;
+        return null;
+    }
+
+    internal static bool BoulderCovered(Vector3D center) => BoulderCoveredBy(center) != null;
+
+    /// <summary>
+    /// The middle of a boulder: its entity's position. Not ComputeCenteredTransform: despite its name that is
+    /// where voxel 0,0,0 is, the corner of the body (28 m off for a 32 m boulder).
+    /// </summary>
+    internal static Vector3D BoulderMiddle(VoxelStorageComponentBase voxels) => voxels.Entity.Get<WorldTransformComponent>().WorldTransform.Position;
+
+    internal static Obstacles.Column BoulderColumn(Vector3D planet, Vector3D center, float size)
+    {
         Vector3 up = (Vector3)Vector3D.Normalize(center - planet);
         return new Obstacles.Column(center - (Vector3D)(up * (size * 0.5f)), up, size * 0.5f, size);
     }
 
-    // ------------------------------------------------------------ Activate: vehicle toast
-
-    private static long _toastAt;   // when to look; 0: nothing asked
-
-    /// <summary>Activate was pressed (UI thread). The setting reaches the server within a second; look after 2 s.</summary>
-    public static void ActivatePressed() => Interlocked.Exchange(ref _toastAt, Stopwatch.GetTimestamp() + Stopwatch.Frequency * 2);
-
-    private static void CheckToast()
-    {
-        long at = Interlocked.Read(ref _toastAt);
-        if (at == 0 || Stopwatch.GetTimestamp() < at)
-            return;
-        Interlocked.Exchange(ref _toastAt, 0);
-        string? text = _toastChecked ? _toastText : GiveBack.VehicleCheck();
-        _toastChecked = false;
-        _toastText = null;
-        if (text != null)
-            Preview.Toast(text, 5);
-    }
-
-    // Plants given back come back live (step 2), so the vehicle check runs before they leave the lists.
-    private static bool _toastChecked;
-    private static string? _toastText;
+    // ------------------------------------------------------------ Activate
 
     /// <summary>Live preview step 2: plants no block covers any more come back now, visible and solid, unless held back.</summary>
     private static void ReturnLive()
     {
         if (!Hooks.Collide.On)
             return;
-        if (Interlocked.Read(ref _toastAt) != 0 && !_toastChecked)
-        {
-            _toastText = GiveBack.VehicleCheck();
-            _toastChecked = true;
-        }
+        if (_justSet.Count > 0)
+            LookAround(_session!);   // the last look may be from before the preview reached this far
+        if (Hooks.BoulderReturns.On)
+            Hooks.BoulderReturns.Run(() => BoulderReturn.Activate(GiveBack.TakeReturningBoulders(), _justSet));
+        _justSet.Clear();
         var back = GiveBack.TakeReturning();
         if (back.Count == 0)
             return;
@@ -694,7 +710,7 @@ internal static class Clearing
             _unstickBoulders.Add(e);
             if (!GiveBack.BoulderCameBack(boulder.Id.Value))
                 continue;
-            Obstacles.Column column = BoulderColumn(boulder, voxels.ComputeCenteredTransform().Position, voxels.Storage.Size.X * voxels.VoxelSize);
+            Obstacles.Column column = BoulderColumn(boulder, BoulderMiddle(voxels), voxels.Storage.Size.X * voxels.VoxelSize);
             for (int k = 0; k < people.Count; k++)
                 if (Obstacles.Inside(column, people[k].At.Position))
                     people[k] = (people[k].Entity, MoveAside(people[k].Entity, people[k].At, column, "a big boulder that came back"));
@@ -746,7 +762,7 @@ internal static class Clearing
     {
         Entity? entity = Find(id);
         PanelInfo info = ReadState(entity?.TryGet<FunctionalBlockComponent>());
-        return info.IsPanel ? info with { Pending = Preview.PendingOf(entity!) } : info;
+        return info.IsPanel ? info with { Pending = Preview.PendingOf(entity!), Held = InTheWay.HeldAt(entity!.TryGet<FunctionalBlockComponent>()) } : info;
     }
 
     private static PanelInfo ReadState(FunctionalBlockComponent? block)
@@ -755,15 +771,15 @@ internal static class Clearing
             return default;
         ClearSettings settings = SettingsOf(block);
         GiveBack.Counts counts = GiveBack.CountsOf(block);
-        string returning = counts.Returning > 0 ? $" Waiting for a free spot (a block stands where they grew): {counts.Returning}." : "";
+        string returning = counts.Returning > 0 ? $"\nWaiting for a free spot (a block stands where they grew): {counts.Returning}." : "";
         if (!settings.On)
-            return new(true, settings, "De-Activated. Nothing is cleared." + returning);
+            return new(true, settings, "Status: Not active" + returning);
         if (!_panels.TryGetValue(block, out PanelState? state))
-            return new(true, settings, "Starting...");
+            return new(true, settings, "Status: Starting...");
         if (state.Problem.Length > 0)
-            return new(true, settings, state.Problem);
-        string busy = _queue.Count > 0 || _current != null ? "Clearing... " : "Keeping this area clear. ";
-        return new(true, settings, $"{busy}Cleared by this block: {counts.Cleared}" + (state.Boulders > 0 ? $" + {state.Boulders} big boulders." : ".")
-            + returning);
+            return new(true, settings, "Status: Not clearing\n" + state.Problem);
+        // User 2026-12-22: status, then a list by kind; big boulders are Solid.
+        string busy = _queue.Count > 0 || _current != null ? "Status: Clearing..." : "Status: Active";
+        return new(true, settings, $"{busy}\nCleared within {settings.Distance} m:\n• Solid: {counts.Solid + state.Boulders}\n• Soft: {counts.Cleared - counts.Solid}\n• Total: {counts.Cleared + state.Boulders}" + returning);
     }
 }

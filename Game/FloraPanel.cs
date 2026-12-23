@@ -36,14 +36,19 @@ internal static class FloraPanel
         public Button On = null!, Solid = null!, Soft = null!, Both = null!, Range = null!, Above = null!, Gps = null!;
         public Border Track = null!, Fill = null!;
         public TextBox Distance = null!;
-        public TextBlock Status = null!, Warning = null!;
+        public TextBlock StatusHead = null!, Status = null!, WarnChanges = null!, WarnVehicle = null!, WarnBlocks = null!;
+        public bool Held;                 // blocks keep flora away here, also with no change waiting (Show Preview on)
+        public ItemsControl Rows = null!; // the game's own rows for the block, below the box
         public StackPanel Details = null!;
+        public LayoutTransformControl Grown = null!;   // everything in the box, drawn larger when there is room
+        public double Growth = 1;
+        public DockPanel Warnings = null!, ActivateRow = null!;
         public ClearSettings Committed;   // what the block is really set to (its name); Settings is the preview
         public bool Adopted;              // a preview waiting from before was picked up
         public object? Elements;
         public EntityId? Block;
         public BlockVisualsBlockDetailModel? Page;   // this player's copy of the block's name
-        public FunctionalBlockDetailModel? Hud;     // the game's own Show on HUD switch (its page hides it for this block)
+        public FunctionalBlockDetailModel? Hud;     // the game's own Show on HUD switch: the GPS button is the same one, so its row is hidden
         public ClearSettings Settings;
         public bool Dragging;
         public BlockVisualsBlockDetailModel? TypingOn;   // the block whose distance is being typed right now
@@ -51,7 +56,7 @@ internal static class FloraPanel
         public DateTime HoldStatusUntil;
     }
 
-    private const double TrackWidth = 240;
+    private const double TrackWidth = 240, ButtonHeight = 40, SliderHeight = 30, SmallText = 16;   // 40: the game draws a button's frame at least that high
     private static readonly ConditionalWeakTable<ItemsControl, Ui> _injected = new();
     private static WeakReference<ControlPanelViewModel>? _terminal;
     private static bool _loggedShown;
@@ -95,6 +100,8 @@ internal static class FloraPanel
         ui.Block = page == null ? null : SelectedBlock();
         ui.Page = ui.Block == null ? null : page;
         ui.Hud = ui.Block == null ? null : hud;
+        ui.Held = false;
+        ui.Rows.IsVisible = ui.Hud == null;   // Show On HUD is all there is, and GPS does that
         ui.Root.IsVisible = false;
         ++ui.Turn;
         if (ui.Block is not { } id)
@@ -104,7 +111,7 @@ internal static class FloraPanel
         }
         ui.Settings = ui.Committed = SettingsOn(page!);
         ui.Adopted = false;
-        ui.Status.Text = "";
+        SetStatus(ui, "");
         ui.HoldStatusUntil = default;
         ui.Root.IsVisible = true;
         Refresh(ui);
@@ -157,7 +164,9 @@ internal static class FloraPanel
                 if (ui.Root.IsEffectivelyVisible && ui.Root.IsAttachedToVisualTree())
                     RangePreview.Select(id, Math.Max(1, ui.Settings.Distance));   // also says: the terminal is still open
                 if (DateTime.UtcNow >= ui.HoldStatusUntil)
-                    ui.Status.Text = info.IsPanel ? info.Status : ui.Committed.On ? "Activated. The server does the clearing, on structures fixed in place only." : "De-Activated. Nothing is cleared.";
+                    SetStatus(ui, info.IsPanel ? info.Status : ui.Committed.On ? "Status: Active\nThe server does the clearing, on structures fixed in place only." : "Status: Not active");
+                ui.Held = info.Held;
+                ShowWarning(ui, Dirty(ui));
                 DispatcherTimer.RunOnce(() => Hooks.Panel.Run(() =>
                 {
                     if (ui.Root.IsVisible && ui.Root.IsAttachedToVisualTree() && ui.Block is { } still && still.Equals(id))
@@ -182,6 +191,7 @@ internal static class FloraPanel
         if (_injected.TryGetValue(list, out Ui? existing))
             return existing;
         Ui ui = Build();
+        ui.Rows = list;
         if (list.Parent is ScrollViewer scroll)
         {
             scroll.Content = null;
@@ -189,9 +199,27 @@ internal static class FloraPanel
             wrapper.Children.Add(ui.Root);
             wrapper.Children.Add(list);
             scroll.Content = wrapper;
-            void Fit() => ui.Root.MaxWidth = scroll.Bounds.Width > 0 ? scroll.Bounds.Width : double.PositiveInfinity;   // long lines wrap at the panel's edge
+            void Fit()
+            {
+                ui.Root.MaxWidth = scroll.Bounds.Width > 0 ? scroll.Bounds.Width : double.PositiveInfinity;   // long lines wrap at the panel's edge
+                ((Border)ui.Root.Children[0]).MinHeight = Math.Max(0, Math.Floor(scroll.Bounds.Height - ui.Root.Margin.Top - ui.Root.Margin.Bottom));   // the frame runs to the bottom
+                Grow(ui, scroll);
+            }
+            // The game gives this area a fixed 545 px in the middle of a taller row (user 2026-12-22: gaps above and below).
+            // With a Flora Controller selected it fills the row, at every HUD size; any other block gets the game's height back.
+            double gameHeight = scroll.Height;
+            VerticalAlignment gameAlignment = scroll.VerticalAlignment;
+            Thickness gameMargin = scroll.Margin;
+            var lower = new Thickness(gameMargin.Left, gameMargin.Top, gameMargin.Right, gameMargin.Bottom - 8);   // over the game's 8 px empty row: level with the panels left and right
+            ui.Root.PropertyChanged += (_, e) =>
+            {
+                if (e.Property == Visual.IsVisibleProperty)
+                    Hooks.Panel.Run(() => (scroll.Height, scroll.VerticalAlignment, scroll.Margin) =
+                        ui.Root.IsVisible ? (double.NaN, VerticalAlignment.Stretch, lower) : (gameHeight, gameAlignment, gameMargin));
+            };
             scroll.SizeChanged += (_, _) => Fit();
             Fit();
+            ui.Root.SizeChanged += (_, _) => Dispatcher.UIThread.Post(() => Hooks.Panel.Run(() => LogFit(ui, scroll)), DispatcherPriority.Background);
         }
         else if (list.Parent is StackPanel { Orientation: Orientation.Vertical } stack)
             stack.Children.Insert(stack.Children.IndexOf(list), ui.Root);   // another plugin already wrapped the list
@@ -203,8 +231,75 @@ internal static class FloraPanel
         _injected.Add(list, ui);
         // Deselecting clears the game's list without calling Show: hide the box with it.
         if (elements is System.Collections.Specialized.INotifyCollectionChanged ncc && elements is System.Collections.ICollection coll)
-            ncc.CollectionChanged += (_, _) => Hooks.Panel.Run(() => { if (coll.Count == 0) { ui.Block = null; ui.Page = null; ui.Root.IsVisible = false; RangePreview.Deselect(); } });
+            ncc.CollectionChanged += (_, _) => Hooks.Panel.Run(() => { if (coll.Count == 0) { ui.Block = null; ui.Page = null; ui.Root.IsVisible = false; ui.Rows.IsVisible = true; RangePreview.Deselect(); } });
         return ui;
+    }
+
+    /// <summary>First line bold, the rest below it.</summary>
+    private static void SetStatus(Ui ui, string text)
+    {
+        string[] parts = text.Split('\n', 2);
+        ui.StatusHead.Text = parts[0];
+        ui.Status.Text = parts.Length > 1 ? parts[1] : "";
+        ui.Status.IsVisible = parts.Length > 1;
+    }
+
+    private const double MostGrowth = 1.5;   // 16 -> 24, about the game's own letters in this window
+
+    /// <summary>GPS HUD Control draws the window smaller at 75 / 50 % but gives it more height: use that height for larger
+    /// letters and buttons (user 2026-12-22: too small to read). The largest size at which everything still fits.</summary>
+    private static void Grow(Ui ui, ScrollViewer scroll)
+    {
+        var frame = (Border)ui.Root.Children[0];
+        double width = scroll.Bounds.Width - scroll.Padding.Left - scroll.Padding.Right - ui.Root.Margin.Left - ui.Root.Margin.Right - 22;   // 22: the frame's own padding and lines
+        double height = frame.MinHeight - 22;
+        if (!ui.Root.IsVisible || !double.IsNaN(scroll.Height) || width <= 0 || height <= 0)
+            return;
+        // Measured with the longest status and all three warnings, so the size stays the same whatever they say now.
+        var texts = (ui.StatusHead.Text, ui.Status.Text);
+        Control[] warnings = { ui.Warnings, ui.WarnChanges, ui.WarnVehicle, ui.WarnBlocks };
+        bool[] shown = warnings.Select(w => w.IsVisible).ToArray();
+        foreach (Control w in warnings)
+            w.IsVisible = true;
+        SetStatus(ui, "Status: Active\nCleared within 125 m:\n• Solid: 1\n• Soft: 1\n• Total: 1");
+        ui.ActivateRow.MinHeight = 0;
+        double growth = MostGrowth;
+        for (; growth > 1; growth = Math.Round(growth - 0.05, 2))
+        {
+            ui.Grown.LayoutTransform = new ScaleTransform(growth, growth);
+            ui.Grown.Measure(new Size(width, double.PositiveInfinity));
+            if (ui.Grown.DesiredSize.Height <= height)
+                break;
+        }
+        if (growth <= 1)
+        {
+            ui.Grown.LayoutTransform = null;
+            ui.Grown.Measure(new Size(width, double.PositiveInfinity));
+        }
+        ui.ActivateRow.MinHeight = ui.ActivateRow.DesiredSize.Height;   // as high as with all three warnings, at this letter size
+        (ui.StatusHead.Text, ui.Status.Text) = texts;
+        for (int i = 0; i < warnings.Length; i++)
+            warnings[i].IsVisible = shown[i];
+        ui.Growth = growth;
+        ui.Grown.LayoutTransform = growth > 1 ? new ScaleTransform(growth, growth) : null;
+        ui.Grown.InvalidateMeasure();
+        frame.InvalidateMeasure();
+    }
+
+    private static string _lastFit = "";
+
+    /// <summary>Does the box fit without scrolling? GPS HUD Control shrinks the whole window, so the box itself must not
+    /// follow the HUD size a second time; it only gets more height at 75 / 50 %.</summary>
+    private static void LogFit(Ui ui, ScrollViewer scroll)
+    {
+        if (!ui.Root.IsVisible || scroll.Viewport.Height <= 0)
+            return;
+        string fit = $"Box at HUD size {SE2Ecosystem.HudScale.Percent} %: {scroll.Extent.Height:0} px high, {scroll.Viewport.Height:0} px visible, letters {SmallText * ui.Growth:0.#} (seen as {SmallText * ui.Growth * SE2Ecosystem.HudScale.Factor:0.#}), "
+            + (scroll.Extent.Height > scroll.Viewport.Height + 1 ? "SCROLLS" : "fits") + ".";
+        if (fit == _lastFit)
+            return;
+        _lastFit = fit;
+        Log.Write(fit);
     }
 
     // ------------------------------------------------------------ the box
@@ -275,13 +370,37 @@ internal static class FloraPanel
         Button less = MakeButton("-", () => Change(ui, ui.Settings with { Distance = Math.Max(ClearSettings.MinDistance, ui.Settings.Distance - 1) }), 30);
         Button more = MakeButton("+", () => Change(ui, ui.Settings with { Distance = Math.Min(ClearSettings.MaxDistance, ui.Settings.Distance + 1) }), 30);
 
-        ui.Status = new TextBlock { FontSize = 12, Opacity = 0.8, TextWrapping = TextWrapping.Wrap };
-        ui.Warning = new TextBlock
+        ui.StatusHead = new TextBlock { FontSize = SmallText, FontWeight = FontWeight.Bold, TextWrapping = TextWrapping.Wrap };
+        ui.Status = new TextBlock { FontSize = SmallText, Opacity = 0.8, TextWrapping = TextWrapping.Wrap };
+        // "Warnings:" with the bullets beside it, on the same line as the first.
+        ui.WarnVehicle = Red("• Vehicle in the area: move it before you Activate.");
+        ui.WarnBlocks = Red("• Blocks in the way: some flora won't come back.");
+        TextBlock head = Red("Warnings:");
+        head.FontWeight = FontWeight.Bold;
+        head.Margin = new Thickness(0, 0, 8, 0);
+        DockPanel.SetDock(head, Dock.Left);
+        var bullets = new StackPanel { Orientation = Orientation.Vertical };
+        bullets.Children.Add(ui.WarnChanges = Red("• Changes not activated yet."));
+        bullets.Children.Add(ui.WarnVehicle);
+        bullets.Children.Add(ui.WarnBlocks);
+        ui.Warnings = new DockPanel { LastChildFill = true, Margin = new Thickness(12, 0, 0, 0), IsVisible = false };
+        ui.Warnings.Children.Add(head);
+        ui.Warnings.Children.Add(bullets);
+        // Smaller letters than the game's buttons, so the box fits without scrolling (user 2026-12-22). The Overhead View bar keeps the big ones.
+        foreach (Button b in new[] { ui.On, ui.Solid, ui.Soft, ui.Both, ui.Range, ui.Above, ui.Gps, less, more })
+            (b.FontSize, b.MinHeight, b.Height, b.Padding, b.VerticalContentAlignment) = (18, 0, ButtonHeight, new Thickness(8, 0), VerticalAlignment.Center);
+        foreach (Button b in new[] { less, more })
         {
-            Text = "Changes not activated yet.", FontWeight = FontWeight.Bold, VerticalAlignment = VerticalAlignment.Center, IsVisible = false,
-            Foreground = new SolidColorBrush(Color.FromRgb(255, 200, 90)),
-        };
-        ui.Details = new StackPanel { Orientation = Orientation.Vertical, Spacing = 6 };
+            b.Height = SliderHeight;
+            b.TemplateApplied += (_, e) => Hooks.Panel.Run(() =>   // the game's frame is at least 40 high; without this its top and bottom lines are cut off
+            {
+                if (e.NameScope.Find<Control>("PART_Border") is { } line)
+                    line.MinHeight = 0;
+            });
+        }
+        (ui.Distance.Height, ui.Distance.Padding) = (SliderHeight, new Thickness(6, 0));
+        ScrollViewer.SetVerticalScrollBarVisibility(ui.Distance, Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled);   // as the game's own input fields: its scroll bar covered the last digit
+        ui.Details = new StackPanel { Orientation = Orientation.Vertical, Spacing = 8 };
         var gps = Row(Caption("GPS", 40), ui.Gps);
         DockPanel.SetDock(gps, Dock.Right);
         var top = new DockPanel { LastChildFill = true };
@@ -290,14 +409,13 @@ internal static class FloraPanel
         ui.Details.Children.Add(top);
         ui.Details.Children.Add(Row(ui.Solid, ui.Soft, ui.Both));
         ui.Details.Children.Add(Note("Solid: Trees, Boulders, Rocks. Soft: Bushes, Flowers, Tall Grass."));
-        ui.Details.Children.Add(Caption("Distance"));
         var max = new TextBlock { Text = $"/ {ClearSettings.MaxDistance} m", VerticalAlignment = VerticalAlignment.Center };
         // The game's style gives a TextBox bigger letters and its own height: same letters as the text beside it, same height as the buttons.
         ui.Distance.Bind(TextBox.FontSizeProperty, max.GetObservable(TextBlock.FontSizeProperty));
         foreach (Control c in new Control[] { less, more, ui.Distance })
             c.VerticalAlignment = VerticalAlignment.Stretch;
         less.VerticalContentAlignment = more.VerticalContentAlignment = VerticalAlignment.Center;
-        ui.Details.Children.Add(Row(less, ui.Track, more, ui.Distance, max));
+        ui.Details.Children.Add(Row(Caption("Distance", double.NaN), less, ui.Track, more, ui.Distance, max));
         ui.Details.Children.Add(Note($"Measured outwards from the block or structure, on every side. A block by itself at {ClearSettings.MaxDistance} m covers {2 * ClearSettings.MaxDistance} m across."));
         ui.Details.Children.Add(Note("Took too much away? Reduce the range (0 gives everything back) and press Activate."));
         if (Hooks.Range.On)
@@ -310,17 +428,26 @@ internal static class FloraPanel
             }
         }
 
-        var content = new StackPanel { Orientation = Orientation.Vertical, Spacing = 6 };
+        var content = new StackPanel { Orientation = Orientation.Vertical, Spacing = 8 };
         content.Children.Add(new TextBlock { Text = "Flora Controller", FontWeight = FontWeight.Bold, FontSize = 24 });
         content.Children.Add(Note("It can be placed by itself to clear a specified range and does not require power. Or, if placed on a structure it will clear around the entire building to the set range."));
         content.Children.Add(ui.Details);
-        content.Children.Add(Row(ui.On, ui.Warning));   // choose first, then make it so
-        content.Children.Add(ui.Status);
+        // Choose first, then make it so. Grow keeps room for all three warnings, so the status below never moves (user 2026-12-22).
+        ui.On.VerticalAlignment = VerticalAlignment.Top;
+        var activate = ui.ActivateRow = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(ui.On, Dock.Left);
+        activate.Children.Add(ui.On);
+        activate.Children.Add(ui.Warnings);
+        content.Children.Add(activate);
+        var status = new StackPanel { Orientation = Orientation.Vertical };
+        status.Children.Add(ui.StatusHead);
+        status.Children.Add(ui.Status);
+        content.Children.Add(status);
 
-        ui.Root = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(0, 4, 10, 12), IsVisible = false };
+        ui.Root = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(0, 4, 10, 0), IsVisible = false };
         ui.Root.Children.Add(new Border
         {
-            Child = content,
+            Child = ui.Grown = new LayoutTransformControl { Child = content, VerticalAlignment = VerticalAlignment.Top },
             Padding = new Thickness(10),
             CornerRadius = new CornerRadius(4),
             BorderThickness = new Thickness(1),
@@ -333,8 +460,14 @@ internal static class FloraPanel
 
     private static TextBlock Note(string text) => new()
     {
-        Text = text, FontSize = 13, TextWrapping = TextWrapping.Wrap,
+        Text = text, FontSize = SmallText, TextWrapping = TextWrapping.Wrap,
         Foreground = new SolidColorBrush(Color.FromRgb(255, 200, 90)),
+    };
+
+    private static TextBlock Red(string text) => new()
+    {
+        Text = text, FontSize = SmallText, TextWrapping = TextWrapping.Wrap,
+        Foreground = new SolidColorBrush(Color.FromRgb(255, 80, 80)),
     };
 
     private static TextBlock Caption(string text, double width = 120) => new() { Text = text, Width = width, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
@@ -412,14 +545,13 @@ internal static class FloraPanel
         StopTyping(ui);
         ClearSettings settings = ui.Settings with { On = ui.Settings.Distance > 0, Old = SettingsOn(page).Old };   // the box may hold a stale mark
         ui.Settings = ui.Committed = settings;
-        ui.Status.Text = settings.On ? "Starting..." : "De-Activated. Nothing is cleared.";
+        SetStatus(ui, settings.On ? "Status: Starting..." : "Status: Not active");
         ui.HoldStatusUntil = DateTime.UtcNow.AddSeconds(1.5);
         Preview.Clear(id);
         if (RangePreview.IsOn(id))
             RangePreview.Show(id, false);   // Activate also turns Show Preview off
         Refresh(ui);
         page.DisplayName = settings.WriteTo(page.DisplayName);   // the game sends it to the server
-        Clearing.ActivatePressed();   // vehicle toast, once the server has the new setting
     }
 
     /// <summary>Does the preview differ from what the block is really set to?</summary>
@@ -444,9 +576,20 @@ internal static class FloraPanel
 
         void Say(string text)
         {
-            ui.Status.Text = text;
+            SetStatus(ui, text);
             ui.HoldStatusUntil = DateTime.UtcNow.AddSeconds(10);
         }
+    }
+
+    /// <summary>The red Warnings next to Activate (user 2026-12-22). Each line only when it applies; with no change waiting only the blocks line, while Show Preview is on.</summary>
+    private static void ShowWarning(Ui ui, bool dirty)
+    {
+        InTheWay.Result? way = dirty ? InTheWay.Now : null;
+        bool held = dirty ? way?.Blocks == true : ui.Held && ui.Block is { } id && RangePreview.IsOn(id);
+        ui.Warnings.IsVisible = dirty || held;
+        ui.WarnChanges.IsVisible = dirty;
+        ui.WarnVehicle.IsVisible = way?.Vehicle == true;
+        ui.WarnBlocks.IsVisible = held;
     }
 
     private static void Refresh(Ui ui)
@@ -454,7 +597,7 @@ internal static class FloraPanel
         ClearSettings s = ui.Settings;
         bool dirty = Dirty(ui);
         Mark(ui.On, dirty);
-        ui.Warning.IsVisible = dirty;
+        ShowWarning(ui, dirty);
         Mark(ui.Solid, s.Solid && !s.Soft);
         Mark(ui.Soft, !s.Solid);
         Mark(ui.Both, s.Solid && s.Soft);

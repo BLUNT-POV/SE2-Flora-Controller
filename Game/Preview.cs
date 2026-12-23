@@ -216,6 +216,49 @@ internal static class Preview
             return _readable is { } r && r.Block == block ? r.Settings : null;
     }
 
+    /// <summary>Is this point inside the ring of a preview that waits for Activate? Any thread (Game\NoBuild.cs).</summary>
+    public static bool InsideWaitingRing(Vector3D at)
+    {
+        Snapshot? s = _snap;
+        return s is { Pictures: true } && !ReferenceEquals(s, _ended) && s.Structure.Contains(at, Vector3.Zero, Math.Max(s.Settings.Distance, MinRing));
+    }
+
+    /// <summary>Everything a waiting preview may bring back, as points to look around. Returns its block, or null. Engine thread.</summary>
+    public static object? Reach(List<Vector3D> points)
+    {
+        if (_snap is not { } s || ReferenceEquals(s, _ended))
+            return null;
+        AddReach(s.Structure, points);
+        return s.Block;
+    }
+
+    public static void AddReach(Zone structure, List<Vector3D> points)
+    {
+        double r = structure.BoundRadius + ClearSettings.MaxDistance;
+        points.Add(structure.BoundCenter - new Vector3D(r, r, r));
+        points.Add(structure.BoundCenter + new Vector3D(r, r, r));
+    }
+
+    /// <summary>
+    /// Vehicles and blocks in the way of what would come back, and with Show Preview on also the blocks that keep
+    /// flora away after Activate (Game/InTheWay.cs). Engine thread, once a second.
+    /// </summary>
+    public static void LookInTheWay()
+    {
+        Snapshot? s = _snap;
+        if (ReferenceEquals(s, _ended))
+            s = null;
+        var looks = new List<InTheWay.Target>();
+        if (s != null)
+            looks.Add(new(s.Block, s.Structure, s.Settings, true, s.Pictures));
+        foreach (var (entity, structure) in RangePreview.Showing)
+            if (entity.Scene != null && entity.TryGet<FunctionalBlockComponent>() is { } block && !ReferenceEquals(block, s?.Block))
+                looks.Add(new(block, structure, Clearing.RealSettings(block), false, true));
+        InTheWay.Look(looks, _here as Vector3D?);
+    }
+
+    private static volatile object? _here;   // this player (a boxed Vector3D), while a preview waits
+
     /// <summary>The world is about to be destroyed.</summary>
     public static void Stop()
     {
@@ -230,6 +273,20 @@ internal static class Preview
         _clientReturns.Clear();
         _client = null;
         Collision.Reset();
+        BoulderPreview.Reset();
+    }
+
+    /// <summary>Big boulders in the ring vanish with the plants (Game\BoulderPreview.cs): Solid, distance above 0.</summary>
+    private static void BoulderStep(Session world, Snapshot? s, string label)
+    {
+        bool waits = s is { Pictures: true } && !ReferenceEquals(s, _ended);
+        // Not before the stations around it are known: no boulder on top of a base, not for a moment.
+        bool looked = !waits || ReferenceEquals(Obstacles.LookedFor, s!.Block);
+        // Server world: deleted big boulders near the block come back live outside the ring (Game\BoulderReturn.cs).
+        if (label == "server world" && looked)
+            Hooks.BoulderReturns.Run(() => BoulderReturn.Step(waits ? s!.Block : null, waits ? s!.Structure : null, waits ? s!.Settings.Distance : 0, waits && s!.Settings.Solid));
+        bool active = waits && s!.Settings.Solid && s.Settings.Distance > 0;
+        Hooks.PreviewBoulders.Run(() => BoulderPreview.Tick(world, active ? s!.Structure : null, active ? s!.Settings.Distance : 0, label));
     }
 
     public static void ServerTick(Session world)
@@ -275,6 +332,8 @@ internal static class Preview
         if (snap != _snap)
             _snap = snap;
         ServerCollision(world);
+        if (!ReferenceEquals(world, _client))
+            BoulderStep(world, _snap, "server world");
     }
 
     /// <summary>The structure's outline, again when it was built on. Null on a ship: nothing is cleared there.</summary>
@@ -320,6 +379,7 @@ internal static class Preview
             s = null;
         Countdown(client, s);
         _client = client;
+        BoulderStep(client, s, "this PC");
         long start = Stopwatch.GetTimestamp();
         if (s is not { Pictures: true })
         {
@@ -536,6 +596,7 @@ internal static class Preview
         Vector3D? at = client.SessionComponents.Components.OfType<ClientPlayersSessionComponent>().FirstOrDefault()?.LocalPlayerController?.CameraSystem.ObservedEntity?.Data.GetWorldTransform().Position;
         if (at is not { } here)
             return;
+        _here = here;
         float ring = Math.Max(s.Settings.Distance, MinRing);
         bool inside = s.Structure.Contains(here, Vector3.Zero, ring);
         long now = Environment.TickCount64;
@@ -598,6 +659,10 @@ internal static class Preview
                 _toastTimer.Tick += (_, _) => { _toastTimer!.Stop(); if (_toast != null) _toast.IsVisible = false; };
             }
             _toast.Text = text;
+            // Ecosystem: messages follow GPS HUD Control's HUD size, shrunk towards their top middle.
+            double size = SE2Ecosystem.HudScale.Factor;
+            _toast.RenderTransformOrigin = new RelativePoint(0.5, 0, RelativeUnit.Relative);
+            _toast.RenderTransform = new ScaleTransform(size, size);
             _toast.IsVisible = true;
             Center();
             Dispatcher.UIThread.Post(Center, DispatcherPriority.Background);   // laid out only after the first show
