@@ -10,7 +10,7 @@ trees and rocks float in the air where the ground was dug or built over. Solid f
 their full collision, even floating, and cause damage to vehicles or ships that hit them. The Flora Controller doesn't depend on
 the layout: it clears its area every time the world loads, whatever grew there, for everyone who has the plugin.
 
-It removes Solid flora (trees, plants, rocks, boulders) and Soft flora (bushes, ferns, flowers and tall grass) from your structure or a terrain area up to 125 m. The range is adjustable and can be reduced, or the block turned off or removed, to return the flora to the area (after you save and reload).
+It removes Solid flora (trees, plants, rocks, boulders) and Soft flora (bushes, ferns, flowers and tall grass) from your structure or a terrain area up to 125 m. The range is adjustable and can be reduced, or the block turned off or removed, to return the flora to the area.
 
 It can be placed by itself to clear a specified range and does not require power. Or, if placed on a structure it will clear around the entire building to the set range.
 
@@ -19,6 +19,7 @@ It can be placed by itself to clear a specified range and does not require power
 - **You set how far:** 0 to 125 m (0 + Activate gives everything back).
 - **You see how far:** switch Show Preview ON and a dark blue ring on the ground shows where the range ends; the plants that would go vanish live.
 - **You set what goes:** solid flora, soft flora, or both.
+- **It warns you first:** red Warnings next to Activate say when a vehicle or a block is in the way of flora that would come back.
 - **It can be undone:** what the block no longer covers comes back as soon as you press Activate.
 - **The ground is never changed.**
 
@@ -48,18 +49,34 @@ Set it up, then press Activate.
 
 Open the block's terminal and select the Flora Controller in the list. The FLORA CONTROLLER box has:
 
-<img src="images/settings.webp" alt="The Flora Controller settings box" width="600">
+<img src="images/settings.jpg" alt="The Flora Controller settings box: distance 125 m, status Active with the Solid, Soft and Total counts" width="600">
 
 | Setting | Choices | New block |
 |---|---|---|
-| **Activate** | At the bottom of the box: makes the preview real and turns Show Preview off. Press it again after any change. "Changes not activated yet" shows while a change waits | De-Activated: check the range first, then press Activate |
+| **Activate** | At the bottom of the box: makes the preview real and turns Show Preview off. Press it again after any change. Red Warnings show beside it while a change waits (see Warnings) | De-Activated: check the range first, then press Activate |
 | **Remove Flora Type** | **Solid:** trees, rocks and boulders. **Soft:** bushes, ferns, flowers and tall grass. **Both** | Solid |
 | **Distance** | 0 to 125 m: slide, use - and +, or type a number and press Enter. 0 + Activate gives everything back | 20 m |
 | **Show Preview** | ON / OFF: a ring on the ground shows how far it reaches, and the plants that would go vanish (see Live preview) | OFF |
 | **GPS** | OFF / ON, top right of the box: the block shows as a marker on your HUD (the game's own Show on HUD switch) | OFF |
 | **Overhead View** | ON / OFF: the whole range from straight above, where you can also preview the distance and Solid / Soft / Both. Needs Show Preview ON (greyed out without it) | OFF |
 
-The box also shows how many plants this block keeps cleared, and how many wait because a block stands where they grew.
+**Status**, at the bottom of the box, says whether the block is Active, Clearing or Not active, and what it has cleared within its
+range: Solid, Soft and Total. Boulders of 32 m or more count as Solid. It also says how many plants wait because a block stands
+where they grew.
+
+If you also use GPS HUD Control, the box, the Overhead View bar and the messages follow its HUD size (100, 75 or 50 %). The
+letters in the box grow as far as there is room, so it stays readable.
+
+### Warnings
+
+While a change waits for Activate, red Warnings show next to the button:
+
+- **Changes not activated yet:** what you see is a preview.
+- **Vehicle in the area:** a tree, rock or boulder would come back within 10 m of a vehicle. Move it before you Activate.
+- **Blocks in the way:** blocks stand where some flora grew, so that flora won't come back.
+
+With **Show Preview** ON, the nearest vehicles and blocks in the way get a red outline in the world and in Overhead View. Blocks
+that still keep flora away stay marked after Activate while Show Preview is ON.
 
 ## The range ring
 
@@ -81,7 +98,8 @@ The distance is measured outwards from the block or structure, on every side. A 
 With **Show Preview** ON (also from Overhead View, which needs it), moving the slider or switching Solid / Soft / Both shows the result at once:
 plants inside the new range vanish, plants the block would give back appear again. Nothing is real until you press **Activate**.
 
-- Hidden plants lose their collision too, and plants shown again are solid: what you see is what you bump into.
+- Hidden plants and boulders lose their collision too, and those shown again are solid: what you see is what you bump into.
+- You cannot build inside the ring while a change waits: "Press Activate before building."
 - The preview, ring included, stays while you are inside the ring, also with the terminal closed. Leave the ring and a 30 second countdown
   shows on screen; walk back in and it stops. At 0 everything is back to the last Activated setting.
 - Saves keep only the Activated setting, never a preview. Only you see the preview.
@@ -106,15 +124,16 @@ at one fixed height, 300 m above the block (higher for a wide or tall structure)
 ## Took too much away?
 
 Slide the distance down (or go from Both to Solid or Soft, slide to 0, or remove the block), press **Activate**: what
-the block no longer covers is back at once. Below: 125 m reduced to 20 m.
+the block no longer covers is back at once. Below, left: the range is reduced but not activated yet, so the Warnings show. Right: the forest is back around a 20 m range.
 
-<img src="images/undo-settings.webp" alt="Settings box after reducing to 20 m: coming back after save and reload" width="400"> <img src="images/undo-overhead.webp" alt="Overhead View at 20 m after save and reload: the forest is back outside the ring" width="400">
+<img src="images/undo-settings.jpg" alt="Settings box after reducing the range to 13 m: three red Warnings next to Activate" width="400"> <img src="images/undo-overhead.webp" alt="Overhead View at 20 m: the forest is back outside the ring" width="400">
 
 - A plant does not come back while a station or Flora Controller block stands where it grew. It returns at the first save after the
   spot is free, on the next load. Vehicles and players never hold a plant back.
-- Boulders of 32 m or more come back only after you save and reload, and only if you reduce the range before reloading the world.
-  After that they stay gone.
-- Only what the block cleared comes back. Trees and rocks destroyed any other way, such as by driving or crashing into them, stay gone.
+- Boulders of 32 m or more come back when you press Activate too, also after a reload. The game doesn't record who removed a boulder,
+  so one within 125 m that was dug away by hand comes back as well. If you remove the block without reducing the range and pressing
+  Activate first, its boulders stay gone.
+- Otherwise only what the block cleared comes back. Trees and rocks destroyed any other way, such as by driving or crashing into them, stay gone.
 
 ## Good to know
 
@@ -139,7 +158,7 @@ None. Everything is in the terminal.
 - In the view from above, a player who joined someone else's game can look at other distances, but not set them.
 - The range net knows dug and filled ground only close by, where the game has it loaded, and only on the PC that runs the world.
   Elsewhere it follows the natural ground.
-- Not tested in game yet: the view from above, clearing boulders of 32 m or more, ships joined by a merge block or connector, building the block in
+- Not tested in game yet: ships joined by a merge block or connector, building the block in
   survival, and starting a new game from a saved world.
 - `launch.cmd` starts Flora Controller only.
 - Built against Space Engineers 2 4.1.1.97 (Steam). A game update can break it.
@@ -158,6 +177,9 @@ The code in `SE2Core` comes from Keen Software House's prototype-engineers skill
 `SE2Core/LICENSE.txt` (`SE2Core-LICENSE.txt` in the zip).
 
 ## Build from source
+
+The project also needs the shared `SE2Ecosystem` folder next to this one (one small file, `HudScale.cs`, that lets the mods share
+the HUD size). It is not in this repository.
 
 The compiled block (`Block\pack`) is not in this repository, because it is made from the game's own
 Remote Controller model. `build-block.sh` makes it from the Space Engineers 2 Mod SDK; it also needs
