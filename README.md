@@ -10,14 +10,14 @@ trees and rocks float in the air where the ground was dug or built over. Solid f
 their full collision, even floating, and cause damage to vehicles or ships that hit them. The Flora Controller doesn't depend on
 the layout: it clears its area every time the world loads, whatever grew there, for everyone who has the plugin.
 
-It removes Solid flora (trees, plants, rocks, boulders) and Soft flora (bushes, ferns, flowers and tall grass) from your structure or a terrain area up to 125 m. The range is adjustable and can be reduced. Press Undo or remove the block to return the flora to the area.
+It removes Solid flora (trees, plants, rocks, boulders) and Soft flora (bushes, ferns, flowers and tall grass) from your structure or a terrain area up to 125 m. The range is adjustable and can be reduced. Press Undo to return the flora to the area, or remove the block, then save and load the world again.
 
 It can be placed by itself to clear a specified range and does not require power. Or, if placed on a structure it will clear around the entire building to the set range.
 
 - **Works by itself:** place the block, check the range, press Activate: it clears 20 m around.
 - **Nothing happens until Activate:** the slider and Solid / Soft / Both only preview. Press Activate to make it so, and again after any later change.
 - **You set how far:** 0 to 125 m around the block or building. At 0 only what grows inside the building goes.
-- **You see how far:** switch Show Preview ON and a dark blue ring on the ground shows where the range ends; the plants that would go vanish live.
+- **You see how far:** switch Show Preview ON and a dark blue ring on the ground shows where the range ends. Change the distance or Solid / Soft / Both and the plants that would go vanish live.
 - **You set what goes:** solid flora, soft flora, or both.
 - **It warns you first:** red Warnings next to Activate say when a vehicle or a block is in the way of flora that would come back.
 - **It can be undone:** what the block no longer covers comes back as soon as you press Activate.
@@ -57,7 +57,7 @@ Open the block's terminal and select the Flora Controller in the list. The FLORA
 | **Undo** | Below Activate: everything the block cleared comes back, inside the building too, and the block is De-Activated at 20 m again (see Took too much away?) | |
 | **Remove Flora Type** | **Solid:** trees, rocks and boulders. **Soft:** bushes, ferns, flowers and tall grass. **Both** | Solid |
 | **Distance** | 0 to 125 m: slide, use - and +, or type a number and press Enter. 0 is only the block or building itself: what grows inside a building goes, nothing around it (the ring is drawn at 1 m) | 20 m |
-| **Show Preview** | ON / OFF: a ring on the ground shows how far it reaches, and the plants that would go vanish (see Live preview) | OFF |
+| **Show Preview** | ON / OFF: a ring on the ground shows how far it reaches. Once you change a setting, the plants that would go vanish (see Live preview) | OFF |
 | **GPS** | OFF / ON, top right of the box: the block shows as a marker on your HUD (the game's own Show on HUD switch) | ON |
 | **Admin** | Top right, only for whoever runs the world: **Flora returns** Right away or After reload (see Admin) | Right away |
 | **Overhead View** | ON / OFF: the whole range from straight above, where you can also preview the distance and Solid / Soft / Both. Needs Show Preview ON (greyed out without it) | OFF |
@@ -101,9 +101,9 @@ The distance is measured outwards from the block or structure, on every side. A 
 - It stays after you close the terminal, so you can walk or fly along the edge. It is off again after loading a world. Only
   you see it.
 - It is round for a block by itself, and follows the outline of the structure for a block on one.
-- Blocks whose areas touch get one net and one border around all of them.
+- Blocks whose areas touch get one ring around all of them.
 - A plant on the line can still be cleared: its whole width counts.
-- No net on ships, and none away from a planet.
+- No ring on ships, and none away from a planet.
 
 ### Live preview
 
@@ -122,15 +122,15 @@ plants inside the new range vanish, plants the block would give back appear agai
 
 A block by itself at 125 m, before and after clearing: the dark blue ring is the range edge, the small net in the middle is where the block stands.
 
-Switch **Overhead View** ON and you see the net from straight above the block, in about a second. The camera stays
+Switch **Overhead View** ON and you see the ring from straight above the block, in about a second. The camera stays
 at one fixed height, 300 m above the block (higher for a wide or tall structure). The top of the screen is the way you were facing.
 
-- The bar at the bottom previews Solid / Soft / Both and the distance: slide, use - and +, or type the exact number and press Enter. The net follows at
+- The bar at the bottom previews Solid / Soft / Both and the distance: slide, use - and +, or type the exact number and press Enter. The ring follows at
   once; the plants change when you let go. Nothing is real until you press Activate in the settings.
 - **Esc**, or the **ESC** button in the bar, returns to the settings. You cannot move, build or use tools until then.
-- Only the net, the border and the bar are on the screen. Your HUD is back as it was when you leave.
-- Other Flora Controllers whose area touches this one are part of the net, also when their Show Preview is OFF.
-- The net shows through the trees here. If Show Preview was OFF, the net goes away again when you go back.
+- Only the ring, the net patch, any red outlines and the bar are on the screen. Your HUD is back as it was when you leave.
+- Other Flora Controllers whose area touches this one are part of the ring, also when their Show Preview is OFF.
+- The ring shows through the trees here.
 - The camera does not move: no flying, zooming or turning.
 
 ## Took too much away?
@@ -160,7 +160,7 @@ the block no longer covers is back at once. Below: the forest is back around a 2
 - The block clears its area again each time the world loads, so plants may show for a few seconds.
 - Place it on the ground or on a structure. It will clear the area or the area around the structure. Does not work on vehicles.
 - The settings are stored in the block, so they will be included in the shared world for those with the plugin installed.
-- **Without the plugin** the world still loads: the block is gone and the cleared plants are back. Saving there removes the
+- **Without the plugin** the world still loads: the block is gone and the cleared plants are back, except where a block stands on their spot. Boulders of 32 m or more that were cleared stay gone. Saving there removes the
   block for good.
 
 ## Keys
@@ -176,7 +176,7 @@ None. Everything is in the terminal.
   - After the server's maintenance save and restart, every block clears to the range set on it, and what it no longer covers is back.
   - The settings go through the server the same way as those of the game's own blocks. The counts in the box (cleared, coming back) show only for the host.
 - In the view from above, a player who joined someone else's game can look at other distances, but not set them.
-- The range net knows dug and filled ground only close by, where the game has it loaded, and only on the PC that runs the world.
+- The range ring knows dug and filled ground only close by, where the game has it loaded, and only on the PC that runs the world.
   Elsewhere it follows the natural ground.
 - Not tested in game yet: ships joined by a merge block or connector, building the block in
   survival, and starting a new game from a saved world.
