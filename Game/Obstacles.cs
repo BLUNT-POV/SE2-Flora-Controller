@@ -14,10 +14,12 @@ namespace SE2FloraController.Game;
 /// <summary>
 /// What may hold a cleared item back (return rules agreed 2026-12-22). Looked up once a second on the
 /// engine thread, only around the cleared items (and players just after loading):
-/// - stations (grids built fixed in place) and Flora Controller blocks (on anything) hold an item back
-///   while one of their blocks is inside the item's column, 0 m gap;
-/// - vehicles (every other grid, locked by landing gear or not) never hold anything: they only
-///   give a warning before Activate when within 10 m of a returning solid item (Game\InTheWay.cs);
+/// - a station (grid built fixed in place) holds an item back while one of its blocks is inside the item's column, 0 m gap,
+///   but only while a Flora Controller stands on it that was not undone (user go 2026-12-24: block gone or Undo pressed =
+///   the flora comes back inside the building too). A Flora Controller block itself always does, on anything;
+/// - vehicles (every other grid, locked by landing gear or not) hold nothing back on Activate: they only
+///   give a warning before it when within 10 m of a returning solid item (Game\InTheWay.cs). At a save,
+///   for what comes back on the next load, one inside the column does hold it (user go 2026-12-24);
 /// - players never hold anything.
 /// A save tests the items against the last look.
 /// </summary>
@@ -64,6 +66,7 @@ internal static class Obstacles
     private sealed class Thing
     {
         public required Kind Kind;
+        public required bool Holds;                 // keeps an item away for good; vehicles only at a save or an Undo
         public required string Name;
         public required Vector3D Origin;            // grid position, world
         public required Quaternion Inverse;         // world directions -> grid directions
@@ -84,16 +87,30 @@ internal static class Obstacles
     public static string? HeldBy(Column c)
     {
         foreach (Thing t in _now)
+            if (t.Holds && Touches(t, c, 0))
+                return t.Name;
+        return null;
+    }
+
+    /// <summary>Any station or Flora Controller block inside the item's column, guarding or not. Any thread.</summary>
+    public static string? InsideOf(Column c)
+    {
+        foreach (Thing t in _now)
             if (t.Kind != Kind.Vehicle && Touches(t, c, 0))
                 return t.Name;
         return null;
     }
 
     /// <summary>A vehicle within 10 m of the item's column, or null. Any thread.</summary>
-    public static string? VehicleNear(Column c)
+    public static string? VehicleNear(Column c) => Vehicle(c, Near);
+
+    /// <summary>A vehicle inside the item's column, or null. Any thread.</summary>
+    public static string? VehicleIn(Column c) => Vehicle(c, 0);
+
+    private static string? Vehicle(Column c, float gap)
     {
         foreach (Thing t in _now)
-            if (t.Kind == Kind.Vehicle && Touches(t, c, Near))
+            if (t.Kind == Kind.Vehicle && Touches(t, c, gap))
                 return t.Name;
         return null;
     }
@@ -150,7 +167,7 @@ internal static class Obstacles
             bool held = false;
             foreach (Thing t in things)
             {
-                if (t.Kind == Kind.Vehicle)
+                if (!t.Holds)
                     continue;
                 for (int i = Touched(t, c, 0, 0); i >= 0; i = Touched(t, c, 0, i + 1))
                 {
@@ -248,6 +265,10 @@ internal static class Obstacles
         bool Close(Vector3D c, double radius) =>
             c.X + radius > low.X && c.Y + radius > low.Y && c.Z + radius > low.Z && c.X - radius < high.X && c.Y - radius < high.Y && c.Z - radius < high.Z;
 
+        var guarded = new HashSet<Entity>();   // structures with a Flora Controller that was not undone
+        foreach (FunctionalBlockComponent block in floraBlocks)
+            if (!Clearing.IsUndone(block) && block.Entity.TryGet<CubeBlockComponent>()?.Grid is { } on)
+                guarded.Add(on.Entity);
         var found = new List<Thing>();
         var seen = new HashSet<Entity>();
         foreach (Entity e in server.GetEntitiesOfType<CubeGridComponent>())
@@ -278,6 +299,7 @@ internal static class Obstacles
             found.Add(new Thing
             {
                 Kind = station ? Kind.Station : Kind.Vehicle,
+                Holds = station && guarded.Contains(e),
                 Name = $"{(station ? "station" : "vehicle")} '{grid.DisplayName}'",
                 Origin = at.Position,
                 Inverse = Quaternion.Inverse(at.Orientation),
@@ -286,11 +308,11 @@ internal static class Obstacles
                 BoundRadius = shape.Radius,
             });
         }
-        // A Flora Controller holds back what is under it on any grid; on a station the station already does.
+        // A Flora Controller holds back what is under it on any grid; a guarded station already does.
         foreach (FunctionalBlockComponent block in floraBlocks)
         {
             if (block.Entity.TryGet<CubeBlockComponent>() is not { } cube || cube.Grid is not { } grid
-                || grid.Entity.TryGet<GridPhysicsComponent>()?.GridMotionType == BodyArgs.Motion.Static)
+                || guarded.Contains(grid.Entity) && grid.Entity.TryGet<GridPhysicsComponent>()?.GridMotionType == BodyArgs.Motion.Static)
                 continue;
             var (min, max) = Clearing.Metres(cube);
             WorldTransform at = grid.GetWorldTransform(Vector3I.Zero);
@@ -301,6 +323,7 @@ internal static class Obstacles
             found.Add(new Thing
             {
                 Kind = Kind.FloraBlock,
+                Holds = true,
                 Name = $"Flora Controller on '{grid.DisplayName}'",
                 Origin = at.Position,
                 Inverse = Quaternion.Inverse(at.Orientation),

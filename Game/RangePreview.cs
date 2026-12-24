@@ -12,6 +12,7 @@ using Keen.VRage.Core.Game.GameSystems.Queries;
 using Keen.VRage.Core.Game.Systems;
 using Keen.VRage.DCS.Components;
 using Keen.VRage.DCS.Scenes;
+using Keen.VRage.DCS.Signals;
 using Keen.VRage.Library.Mathematics;
 using Keen.VRage.Library.Memory;
 using Keen.VRage.Multiplayer.SecureIds;
@@ -148,9 +149,17 @@ internal static class RangePreview
     /// <summary>The blocks with Show Preview on and the structure each is on (distance 0). Any thread (Game/InTheWay.cs).</summary>
     internal static volatile (Entity Block, Zone Structure)[] Showing = [];
 
-    /// <summary>The structure the block is on, right now; null if it is not fixed in place. Server world's step.</summary>
+    /// <summary>
+    /// Is the block still in this world? A deleted block keeps its Scene, its components and its grid, so Scene alone
+    /// never tells; the game's own mark for "destroyed" does (EntityAllocator.DestroyEntity). World's step.
+    /// </summary>
+    internal static bool Alive(Entity block, Session world) => EntityInternalSignalsApi.Constructed(block) && ReferenceEquals(block.Scene, world.Scene);
+
+    /// <summary>The structure the block is on, right now; null if it is not fixed in place or the block is deleted. Server world's step.</summary>
     internal static Zone? OutlineNow(Entity entity)
     {
+        if (!EntityInternalSignalsApi.Constructed(entity))
+            return null;
         CubeBlockComponent cube = entity.Get<CubeBlockComponent>();
         CubeGridComponent grid = cube.Grid;
         if (grid.Entity.TryGet<GridPhysicsComponent>()?.GridMotionType != BodyArgs.Motion.Static)
@@ -230,6 +239,10 @@ internal static class RangePreview
             {
                 if (ask.On) _on.Add(block); else _on.Remove(block);
             }
+        if (_on.RemoveWhere(b => !Alive(b, world)) > 0)   // deleted or ground down: all it shows goes at once
+            InTheWay.Clear();
+        if (_open.Block is { } was && !Alive(was, world))
+            _open = default;
         if (selected == null)
             _open = default;
         else if (_open.Block == null || !_open.Id.Equals(selected.Id))
@@ -247,7 +260,6 @@ internal static class RangePreview
         if (now - _findMs > 1000)
         {
             _findMs = now;
-            _on.RemoveWhere(b => !ReferenceEquals(b.Scene, world.Scene));   // ground down
             foreach (Entity old in _shown.Where(s => now - s.Value.WantedMs > KeepMs).Select(s => s.Key).ToList())
                 _shown.Remove(old);
             foreach (Entity block in _on)
@@ -256,7 +268,7 @@ internal static class RangePreview
             _areas.RemoveAll(a => now - a.WantedMs > KeepMs);
             if (_view != null)
                 foreach (Entity other in _view.Others)
-                    if (!_on.Contains(other) && ReferenceEquals(other.Scene, world.Scene))
+                    if (!_on.Contains(other) && Alive(other, world))
                         Want(other, null);
         }
         if (_open.Block is { } open && open != above && _on.Contains(open))
@@ -400,7 +412,7 @@ internal static class RangePreview
         Shown? s = _shown.GetValueOrDefault(view.Block);
         if (view.Open)
         {
-            if (!ReferenceEquals(view.Block.Scene, world.Scene) || s is not { Fixed: true })
+            if (!Alive(view.Block, world) || s is not { Fixed: true })
                 TopView.Close("the block is gone or no longer fixed in place");
             return;
         }
@@ -417,7 +429,7 @@ internal static class RangePreview
         }
         else if (view.Area == null)
         {
-            if (s is { Zone: { } zone } && (now - view.SinceMs > 5000 || view.Others.All(o => !ReferenceEquals(o.Scene, world.Scene) || _shown.GetValueOrDefault(o) is { LookedMs: > 0, Outline: null })))
+            if (s is { Zone: { } zone } && (now - view.SinceMs > 5000 || view.Others.All(o => !Alive(o, world) || _shown.GetValueOrDefault(o) is { LookedMs: > 0, Outline: null })))
                 view.Area = AreaFor(view, zone);
         }
         else if (view.Area.Ready)
@@ -433,7 +445,7 @@ internal static class RangePreview
             var near = new List<Entity> { view.Block };
             double wide = Sideways(zone, Middle(view.Block));
             double window = TopView.Sees(Sessions.Client!, wide);
-            var others = view.Others.Where(o => ReferenceEquals(o.Scene, world.Scene) && _shown.GetValueOrDefault(o) is { Fixed: true, Zone: { } z } part && (part.Active || _on.Contains(o))
+            var others = view.Others.Where(o => Alive(o, world) && _shown.GetValueOrDefault(o) is { Fixed: true, Zone: { } z } part && (part.Active || _on.Contains(o))
                 && (z.BoundCenter - zone.BoundCenter).Length() - z.BoundRadius - part.Distance < window).ToList();
             for (int i = 0; i < near.Count; i++)
                 foreach (Entity o in others.Where(o => _on.Contains(o) || CanTouch(_shown[near[i]].Zone!, _shown[o].Zone!)).ToList())
@@ -491,6 +503,8 @@ internal static class RangePreview
     private static void LookAt(Entity entity, Shown s, bool readDistance, long now)
     {
         s.Fixed = false;
+        if (!Alive(entity, _world!))
+            return;
         FunctionalBlockComponent? block = entity.TryGet<FunctionalBlockComponent>();
         if (block == null || block.Definition.Guid != BlockPack.BlockId)
             return;

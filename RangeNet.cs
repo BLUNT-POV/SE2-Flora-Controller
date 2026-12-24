@@ -318,19 +318,19 @@ internal sealed class RangeField
             foreach (List<Spot> line in k == 0 ? edge : Contours(level, reach))
                 Spread(line, s, p => { at.Add(p); ring.Add(k); });
         }
-        // The middle of every block by itself.
+        // The middle of every block by itself: always there, so its patch never goes missing (user 2026-12-24).
         var middles = new List<Spot>();
         foreach (Zone z in used.Select(i => _zones[i]).Where(z => z.BoundRadius < 5))
-            if (On(z.BoundCenter) is var (y, x) && y >= 1 && x >= 1 && y < Side - 1 && x < Side - 1 && Between(H, y, x) is var middle && !float.IsNaN(middle))
+            if (On(z.BoundCenter) is var (y, x) && y >= 1 && x >= 1 && y < Side - 1 && x < Side - 1 && Between(H, y, x) is var middle && !float.IsNaN(middle)
+                && !middles.Exists(m => Far(m, new(y, x, middle)) < 0.2f))
                 middles.Add(new(y, x, middle));
         var mids = new HashSet<int>();   // where the blocks are: only the net around them is drawn
-        if (used.Count == 1)
-            foreach (Spot p in middles)
-            {
-                mids.Add(at.Count);
-                at.Add(p);
-                ring.Add(1);
-            }
+        foreach (Spot p in middles)
+        {
+            mids.Add(at.Count);
+            at.Add(p);
+            ring.Add(1);
+        }
 
         // Where the distance hardly changes (ground deep below a building) the rings lie far apart: fill up.
         var taken = new Dictionary<(int, int), List<Spot>>();
@@ -338,14 +338,6 @@ internal sealed class RangeField
         (int, int) Box(Spot p) => ((int)(p.R / box), (int)(p.C / box));
         foreach (Spot p in at)
             Put(p);
-        if (used.Count > 1)
-            foreach (Spot p in middles.Where(Free))
-            {
-                Put(p);
-                mids.Add(at.Count);
-                at.Add(p);
-                ring.Add(1);
-            }
         for (int r = Rings - reach; r <= Rings + reach; r++)
             for (int c = Rings - reach; c <= Rings + reach; c++)
                 if (_near[r * Side + c] > 1 && _far[r * Side + c] < distance && new Spot(r, c, H[r * Side + c]) is var p && Free(p))

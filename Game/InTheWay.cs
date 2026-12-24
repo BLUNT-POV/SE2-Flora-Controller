@@ -69,7 +69,7 @@ internal static class InTheWay
                     ClearSettings settings = t.Settings;
                     bool Within(GiveBack.Spot spot, float metres) =>
                         t.Structure.MayTouch(spot.Center, spot.Half.Length() + metres) && t.Structure.Contains(spot.Center, spot.Half, metres);
-                    bool Covered(GiveBack.Spot spot) => settings.Solid && settings.Distance > 0 && Within(spot, settings.Distance);
+                    bool Covered(GiveBack.Spot spot) => settings.Solid && Within(spot, settings.Distance);
                     foreach (var (spot, column) in plants)
                         if (!Covered(spot) && !Clearing.OthersCover(t.Block, spot))
                             items.Add(column);

@@ -55,6 +55,9 @@ internal static class Hooks
         {
             Game.Preview.Sectors = f.NeedField("Keen.VRage.Voxels.Components.Flora.PlanetFloraComponent", "_sectors");
             Game.Preview.RenderSector = f.NeedField("Keen.VRage.Voxels.Client.Storage.Planet.PlanetEnvironment.LogicalFloraClientSector", "_renderSector");
+            const string client = "Keen.VRage.Voxels.Client.Storage.Planet.PlanetEnvironment.LogicalFloraClientSectorObjectBuilder";
+            Game.Preview.MakePicture = (System.Reflection.MethodInfo?)f.NeedMethod(client, "SpawnInstance");
+            Game.Preview.Pictures = f.NeedField(client, "_renderInstances");
             f.NeedMethod("Keen.VRage.Render.Contracts.FloraSectorEntity", "AddInstance");
             f.NeedMethod("Keen.VRage.Render.Contracts.FloraSectorEntity", "RemoveInstance");
         }, Range);

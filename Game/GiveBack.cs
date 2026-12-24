@@ -13,12 +13,14 @@ namespace SE2FloraController.Game;
 /// "destroyed" list whenever the world is saved. So a loaded world has all of them standing, and
 /// each block clears again what it still covers; whatever it no longer covers (smaller range, Off,
 /// block gone) is simply back. Plants destroyed by anyone else stay on the game's list.
-/// A plant held back (a station block or a Flora Controller block inside its column, 0 m gap) waits: it
+/// A plant held back (a block of a building with a Flora Controller, or that block itself, inside its column, 0 m gap) waits: it
 /// stays on the game's list, next to a marker that says it is ours, and goes back at the first save that
 /// finds its column free. Vehicles and players never hold anything back (rules agreed 2026-12-22).
 /// Every plant is on the list of one block: the one that covers it. A block that no longer covers it
-/// keeps it as "coming back"; when the block is gone, the plant is on nobody's list and simply returns.
-/// The running world is left alone: changing it live would leave trees that are solid but invisible.
+/// keeps it as "coming back" (Activate brings it back live). When the block itself is gone, deleted or destroyed, its
+/// plants are orphans: they stay cleared until a save and a reload, so no forest drops into a fight (user go 2026-12-24).
+/// At that save a vehicle in the column holds a plant back too, as a station does. A block placed later that covers
+/// an orphan takes it over.
 /// </summary>
 internal static class GiveBack
 {
@@ -33,6 +35,7 @@ internal static class GiveBack
         public required Obstacles.Column Column;
         public object? Block;      // whose list it is on; null: no block's (that block is gone, or it waited through a reload)
         public bool Covered;
+        public bool Orphan;        // its block was deleted or destroyed: back on the next load, not before
     }
 
     /// <summary>One block's list: plants it keeps away, and plants it let go that come back on the next load.</summary>
@@ -46,11 +49,26 @@ internal static class GiveBack
 
     public static bool Waits(PlanetFloraServerComponent flora, FloraItemId id) => flora.DestroyedFloraItems.Contains(Marker(id));
 
+    /// <summary>
+    /// The Admin choice "After reload", kept in the world's save the same way: one entry that is no plant (user go 2026-12-24).
+    /// </summary>
+    private static readonly FloraItemId LaterMark = new() { ItemId = short.MinValue };
+
+    public static bool ReturnsLater(PlanetFloraServerComponent flora) => flora.DestroyedFloraItems.Contains(LaterMark);
+
+    public static void SetReturnsLater(PlanetFloraServerComponent flora, bool later)
+    {
+        if (later)
+            flora.DestroyedFloraItems.Add(LaterMark);
+        else
+            flora.DestroyedFloraItems.Remove(LaterMark);
+    }
+
     public static int CountWaiting(PlanetFloraServerComponent flora)
     {
         int n = 0;
         foreach (FloraItemId id in flora.DestroyedFloraItems)
-            if (id.ItemId < 0)
+            if (id.ItemId < 0 && !id.Equals(LaterMark))
                 n++;
         return n;
     }
@@ -73,12 +91,20 @@ internal static class GiveBack
         public required bool Return;
         public float Size;
         public EntityObjectBuilder? Recipe;   // to spawn it live again (Game\BoulderReturn.cs)
+        public object? Block;      // as for plants
+        public bool Orphan;
     }
 
     /// <summary>One of our big boulders, as BoulderReturn sees it.</summary>
     public readonly record struct OwnedBoulder(PlanetEnvironmentServerComponent Environment, object Id, Vector3D Center, float Size, EntityObjectBuilder? Recipe);
 
     private static OwnedBoulder Owned(Boulder b) => new(b.Environment, b.Id, b.Center, b.Size, b.Recipe);
+
+    /// <summary>This boulder's block is gone: it stays away until the next load.</summary>
+    public static bool IsOrphan(PlanetEnvironmentServerComponent environment, object id)
+    {
+        lock (_lock) return _boulders.Exists(b => b.Orphan && ReferenceEquals(b.Environment, environment) && Equals(b.Id, id));
+    }
 
     /// <summary>Every big boulder cleared since the load.</summary>
     public static List<OwnedBoulder> AllBoulders()
@@ -91,11 +117,32 @@ internal static class GiveBack
     {
         lock (_lock)
         {
-            var back = _boulders.Where(b => b.Return && Obstacles.HeldBy(b.Column) == null).ToList();
+            var back = _boulders.Where(b => b.Return && !b.Orphan && Obstacles.HeldBy(b.Column) == null && !ParkedOn(b.Block, b.Column)).ToList();
             foreach (Boulder b in back)
                 _boulders.Remove(b);
             return back.Select(Owned).ToList();
         }
+    }
+
+    /// <summary>After an Undo, or when no block is left to ask, a vehicle in the spot keeps it away; after Activate it does not.</summary>
+    private static bool ParkedOn(object? block, Obstacles.Column column) =>
+        (block == null || Clearing.IsUndone(block)) && Obstacles.VehicleIn(column) != null;
+
+    /// <summary>A big boulder deleted before this load that should come back at the next save and reload.</summary>
+    public static void BoulderReturnsLater(OwnedBoulder b, Obstacles.Column column, object? block)
+    {
+        lock (_lock)
+        {
+            _boulders.RemoveAll(o => ReferenceEquals(o.Environment, b.Environment) && Equals(o.Id, b.Id));
+            _boulders.Add(new Boulder { Environment = b.Environment, Id = b.Id, Center = b.Center, Column = column, Return = true, Size = b.Size, Recipe = b.Recipe, Block = block });
+            Grow(b.Center);
+        }
+    }
+
+    /// <summary>This block's big boulders that are to come back but have not yet.</summary>
+    public static int BouldersComing(object block)
+    {
+        lock (_lock) return _boulders.Count(b => b.Return && ReferenceEquals(b.Block, block));
     }
 
     /// <summary>Big boulders a save let come back, for moving players out of them after loading. Kept across loads.</summary>
@@ -177,12 +224,12 @@ internal static class GiveBack
     }
 
     public static void BoulderRemoved(PlanetEnvironmentServerComponent environment, object id, Vector3D center, Obstacles.Column column,
-        float size, EntityObjectBuilder? recipe)
+        float size, EntityObjectBuilder? recipe, object block)
     {
         lock (_lock)
         {
             _boulders.RemoveAll(b => ReferenceEquals(b.Environment, environment) && Equals(b.Id, id));
-            _boulders.Add(new Boulder { Environment = environment, Id = id, Center = center, Column = column, Return = false, Size = size, Recipe = recipe });
+            _boulders.Add(new Boulder { Environment = environment, Id = id, Center = center, Column = column, Return = false, Size = size, Recipe = recipe, Block = block });
             _returnedBoulders.Remove(id);
             Grow(center);
         }
@@ -201,7 +248,7 @@ internal static class GiveBack
     public static List<(Spot Spot, Obstacles.Column Column)> WaitingAround(Zone structure)
     {
         lock (_lock)
-            return _plants.Values.SelectMany(l => l.Values).Where(p => !p.Covered && p.Spot.Solid && structure.MayTouch(p.Spot.Center, p.Spot.Half.Length() + ClearSettings.MaxDistance)).Select(p => (p.Spot, p.Column)).ToList();
+            return _plants.Values.SelectMany(l => l.Values).Where(p => !p.Covered && !p.Orphan && p.Spot.Solid && structure.MayTouch(p.Spot.Center, p.Spot.Half.Length() + ClearSettings.MaxDistance)).Select(p => (p.Spot, p.Column)).ToList();
     }
 
     /// <summary>
@@ -212,7 +259,9 @@ internal static class GiveBack
     /// <param name="covers">Does this block cover the spot?</param>
     /// <param name="active">The blocks that are clearing now.</param>
     /// <param name="exists">Is this block still in the world, switched on or not?</param>
-    public static void ZonesChanged(Func<object, Spot, bool> covers, IReadOnlyList<object> active, Func<object, bool> exists, Func<Vector3D, bool> boulderCovered)
+    /// <param name="blockGone">A Flora Controller was just deleted or destroyed: what its building kept away waits for the next
+    /// load, whoever cleared it. Asked before the next look around, so the building still counts as guarded.</param>
+    public static void ZonesChanged(Func<object, Spot, bool> covers, IReadOnlyList<object> active, Func<object, bool> exists, Func<Vector3D, object?> boulderCover, bool blockGone)
     {
         lock (_lock)
         {
@@ -223,17 +272,24 @@ internal static class GiveBack
                 {
                     object? block = p.Block != null && covers(p.Block, p.Spot) ? p.Block : active.FirstOrDefault(b => covers(b, p.Spot));
                     p.Covered = block != null;
+                    p.Orphan = block == null && (p.Orphan || p.Block != null && !exists(p.Block) || blockGone && Obstacles.HeldBy(p.Column) != null);
                     p.Block = block ?? (p.Block != null && exists(p.Block) ? p.Block : null);
                     Count(p, 1);
                 }
             foreach (Boulder b in _boulders)
-                b.Return = !boulderCovered(b.Center);
+            {
+                object? block = boulderCover(b.Center);
+                b.Return = block == null;
+                b.Orphan = block == null && (b.Orphan || b.Block != null && !exists(b.Block) || blockGone && Obstacles.HeldBy(b.Column) != null);
+                b.Block = block ?? (b.Orphan ? null : b.Block);
+            }
         }
     }
 
     /// <summary>
     /// Live preview step 2: takes off the lists every plant no block covers now and nothing holds back (no station
     /// or Flora Controller block inside its column). The caller brings them back live; they are no longer ours.
+    /// Not the orphans; and after an Undo, or when it waited through a reload (no block), not while a vehicle stands on it.
     /// </summary>
     public static List<(PlanetFloraServerComponent Flora, FloraItemId Id)> TakeReturning()
     {
@@ -242,7 +298,7 @@ internal static class GiveBack
             foreach (var (flora, list) in _plants)
             {
                 foreach (var (id, p) in list)
-                    if (!p.Covered && Obstacles.HeldBy(p.Column) == null)
+                    if (!p.Covered && !p.Orphan && Obstacles.HeldBy(p.Column) == null && !ParkedOn(p.Block, p.Column))
                         back.Add((flora, id));
                 foreach (var (f, id) in back)
                     if (ReferenceEquals(f, flora) && list.Remove(id, out Plant? p))
@@ -264,7 +320,7 @@ internal static class GiveBack
             int waiting = 0, under = 0;
             var held = new Dictionary<string, int>();
             foreach (var (id, plant) in list)
-                if (Obstacles.HeldBy(plant.Column) is { } holder)
+                if ((plant.Covered ? Obstacles.InsideOf(plant.Column) : Obstacles.HeldBy(plant.Column) ?? Obstacles.VehicleIn(plant.Column)) is { } holder)
                 {
                     saved.Add(id);
                     saved.Add(Marker(id));
@@ -279,7 +335,7 @@ internal static class GiveBack
                     saved.Remove(id);
                     saved.Remove(Marker(id));
                 }
-            Log.Write($"World saved: {list.Count} plants cleared by a block ({list.Values.Count(p => !p.Covered)} covered by no block now): {list.Count - waiting - under} left off the destroyed list, {waiting} wait (no block clears them; a station or Flora Controller block is inside their column), {under} held under a block that clears them anyway. Others on the list: {saved.Count(i => i.ItemId >= 0) - waiting - under}.");
+            Log.Write($"World saved: {list.Count} plants cleared by a block ({list.Values.Count(p => !p.Covered)} covered by no block now): {list.Count - waiting - under} left off the destroyed list, {waiting} wait (no block clears them; something stands inside their column), {under} held under a block that clears them anyway. Others on the list: {saved.Count(i => i.ItemId >= 0) - waiting - under}.");
             if (held.Count > 0)
                 Log.Write("  Held back by: " + string.Join("; ", held.Select(h => $"{h.Key} ({h.Value})")) + ".");
         }
@@ -303,18 +359,37 @@ internal static class GiveBack
                 {
                     continue;
                 }
-                if (Obstacles.HeldBy(b.Column) is { } holder)
+                if ((Obstacles.HeldBy(b.Column) ?? Obstacles.VehicleIn(b.Column)) is { } holder)
                 {
                     saved.Add((PlanetEntityId)b.Id);
+                    saved.Add(BoulderReturn.Marker((PlanetEntityId)b.Id));   // back at the first save that finds the spot free
                     _returnedBoulders.Remove(b.Id);
                     kept++;
-                    Log.Write($"  Big boulder at {Where(b.Column)} stays deleted: {holder} is inside its column.");
+                    Log.Write($"  Big boulder at {Where(b.Column)} waits: {holder} is inside its column.");
                 }
                 else if (saved.Remove((PlanetEntityId)b.Id))
                 {
+                    saved.Remove(BoulderReturn.Marker((PlanetEntityId)b.Id));
                     _returnedBoulders.Add(b.Id);
                     n++;
                 }
+            }
+            // Those that waited through a reload.
+            foreach (BoulderReturn.Waiter w in BoulderReturn.WaitingIn(__instance))
+            {
+                if (!saved.Contains(BoulderReturn.Marker(w.Id)) || Clearing.BoulderCovered(w.Center)
+                    || _boulders.Exists(b => ReferenceEquals(b.Environment, __instance) && Equals(b.Id, w.Id)))
+                    continue;
+                if ((Obstacles.HeldBy(w.Column) ?? Obstacles.VehicleIn(w.Column)) is { } holder)
+                {
+                    kept++;
+                    Log.Write($"  Big boulder at {Where(w.Column)} still waits: {holder} is inside its column.");
+                    continue;
+                }
+                saved.Remove(w.Id);
+                saved.Remove(BoulderReturn.Marker(w.Id));
+                _returnedBoulders.Add(w.Id);
+                n++;
             }
             if (n > 0 || kept > 0)
                 Log.Write($"World saved: {n} big boulders left off the deleted list, {kept} held back.");

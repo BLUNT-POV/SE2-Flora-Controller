@@ -45,6 +45,40 @@ internal sealed class Zone
         return false;
     }
 
+    /// <summary>Is the point within the distance of the structure when height does not count: anywhere above or below the ring?</summary>
+    /// <param name="up">World direction, length 1.</param>
+    public bool ContainsAnyHeight(Vector3D point, Vector3 up, float distance)
+    {
+        Vector3 p = ToGrid(point), u = Inverse * up;
+        foreach (ref readonly Cell cell in Cells.AsSpan())
+        {
+            Vector3 to = cell.Center - p;
+            float middle = Vector3.Dot(to, u), half = cell.Half.Length();   // the box is nearest to the upright line within half of there
+            float side = (to - u * middle).Length();
+            if (side <= distance)
+                return true;
+            if (side - half > distance)
+                continue;
+            float low = middle - half, high = middle + half;
+            for (int i = 0; i < 24; i++)
+            {
+                float a = low + (high - low) / 3, b = high - (high - low) / 3;
+                if (ToCell(cell, p + u * a) < ToCell(cell, p + u * b)) high = b; else low = a;
+            }
+            if (ToCell(cell, p + u * ((low + high) / 2)) <= distance)
+                return true;
+        }
+        return false;
+
+        static float ToCell(in Cell cell, Vector3 c)
+        {
+            float dx = MathF.Max(0, MathF.Abs(c.X - cell.Center.X) - cell.Half.X);
+            float dy = MathF.Max(0, MathF.Abs(c.Y - cell.Center.Y) - cell.Half.Y);
+            float dz = MathF.Max(0, MathF.Abs(c.Z - cell.Center.Z) - cell.Half.Z);
+            return MathF.Sqrt(dx * dx + dy * dy + dz * dz);
+        }
+    }
+
     public Vector3 ToGrid(Vector3D world) => Inverse * (Vector3)(world - Origin);
 
     /// <summary>Metres from a point (grid space) to the structure: the same measure as Contains.</summary>

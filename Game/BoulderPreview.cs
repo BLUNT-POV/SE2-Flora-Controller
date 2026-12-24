@@ -165,7 +165,7 @@ internal static class BoulderPreview
     // ------------------------------------------------------------ the world's step
 
     /// <summary>
-    /// One world's step. zone null: no preview waits (or Soft only, or 0 m) - everything back.
+    /// One world's step. zone null: no preview waits (or Soft only) - everything back.
     /// label: "this PC" or "server world", for the log.
     /// </summary>
     public static void Tick(Session world, Zone? zone, float distance, string label)

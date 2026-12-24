@@ -33,7 +33,10 @@ internal static class FloraPanel
     private sealed class Ui
     {
         public StackPanel Root = null!;
-        public Button On = null!, Solid = null!, Soft = null!, Both = null!, Range = null!, Above = null!, Gps = null!;
+        public Button On = null!, Solid = null!, Soft = null!, Both = null!, Range = null!, Above = null!, Gps = null!, Undo = null!, Admin = null!, RightAway = null!, AfterReload = null!;
+        public StackPanel MainPage = null!, AdminPage = null!;
+        public bool Later;                // the Admin choice, as the world has it
+        public DateTime HoldLaterUntil;
         public Border Track = null!, Fill = null!;
         public TextBox Distance = null!;
         public TextBlock StatusHead = null!, Status = null!, WarnChanges = null!, WarnVehicle = null!, WarnBlocks = null!;
@@ -111,6 +114,8 @@ internal static class FloraPanel
         }
         ui.Settings = ui.Committed = SettingsOn(page!);
         ui.Adopted = false;
+        ui.Admin.IsVisible = false;   // until this PC turns out to run the world
+        ShowAdmin(ui, false);
         SetStatus(ui, "");
         ui.HoldStatusUntil = default;
         ui.Root.IsVisible = true;
@@ -166,6 +171,11 @@ internal static class FloraPanel
                 if (DateTime.UtcNow >= ui.HoldStatusUntil)
                     SetStatus(ui, info.IsPanel ? info.Status : ui.Committed.On ? "Status: Active\nThe server does the clearing, on structures fixed in place only." : "Status: Not active");
                 ui.Held = info.Held;
+                ui.Admin.IsVisible = MayAdmin(info);
+                if (!ui.Admin.IsVisible)
+                    ShowAdmin(ui, false);
+                if (DateTime.UtcNow >= ui.HoldLaterUntil)
+                    MarkLater(ui, info.Later);
                 ShowWarning(ui, Dirty(ui));
                 DispatcherTimer.RunOnce(() => Hooks.Panel.Run(() =>
                 {
@@ -259,29 +269,27 @@ internal static class FloraPanel
         var texts = (ui.StatusHead.Text, ui.Status.Text);
         Control[] warnings = { ui.Warnings, ui.WarnChanges, ui.WarnVehicle, ui.WarnBlocks };
         bool[] shown = warnings.Select(w => w.IsVisible).ToArray();
+        bool admin = ui.AdminPage.IsVisible;
+        ShowAdmin(ui, false);
         foreach (Control w in warnings)
             w.IsVisible = true;
         SetStatus(ui, "Status: Active\nCleared within 125 m:\n• Solid: 1\n• Soft: 1\n• Total: 1");
         ui.ActivateRow.MinHeight = 0;
         double growth = MostGrowth;
-        for (; growth > 1; growth = Math.Round(growth - 0.05, 2))
+        for (; growth > 0.85; growth = Math.Round(growth - 0.05, 2))
         {
             ui.Grown.LayoutTransform = new ScaleTransform(growth, growth);
             ui.Grown.Measure(new Size(width, double.PositiveInfinity));
             if (ui.Grown.DesiredSize.Height <= height)
                 break;
         }
-        if (growth <= 1)
-        {
-            ui.Grown.LayoutTransform = null;
-            ui.Grown.Measure(new Size(width, double.PositiveInfinity));
-        }
         ui.ActivateRow.MinHeight = ui.ActivateRow.DesiredSize.Height;   // as high as with all three warnings, at this letter size
         (ui.StatusHead.Text, ui.Status.Text) = texts;
         for (int i = 0; i < warnings.Length; i++)
             warnings[i].IsVisible = shown[i];
+        ShowAdmin(ui, admin);
         ui.Growth = growth;
-        ui.Grown.LayoutTransform = growth > 1 ? new ScaleTransform(growth, growth) : null;
+        ui.Grown.LayoutTransform = growth != 1 ? new ScaleTransform(growth, growth) : null;
         ui.Grown.InvalidateMeasure();
         frame.InvalidateMeasure();
     }
@@ -308,6 +316,10 @@ internal static class FloraPanel
     {
         var ui = new Ui();
         ui.On = MakeButton("Activate", () => Activate(ui), 110);
+        ui.Undo = MakeButton("Undo", () => Undo(ui), 110);
+        ui.Admin = MakeButton("Admin", () => ShowAdmin(ui, !ui.AdminPage.IsVisible), 90);
+        ui.RightAway = MakeButton("Right away", () => SetLater(ui, false), 120);
+        ui.AfterReload = MakeButton("After reload", () => SetLater(ui, true), 120);
         ui.Solid = MakeButton("Solid", () => Change(ui, ui.Settings with { Solid = true, Soft = false }));
         ui.Soft = MakeButton("Soft", () => Change(ui, ui.Settings with { Solid = false, Soft = true }));
         ui.Both = MakeButton("Both", () => Change(ui, ui.Settings with { Solid = true, Soft = true }));
@@ -387,9 +399,9 @@ internal static class FloraPanel
         ui.Warnings.Children.Add(head);
         ui.Warnings.Children.Add(bullets);
         // Smaller letters than the game's buttons, so the box fits without scrolling (user 2026-12-22). The Overhead View bar keeps the big ones.
-        foreach (Button b in new[] { ui.On, ui.Solid, ui.Soft, ui.Both, ui.Range, ui.Above, ui.Gps, less, more })
+        foreach (Button b in new[] { ui.On, ui.Solid, ui.Soft, ui.Both, ui.Range, ui.Above, ui.Gps, less, more, ui.Undo, ui.Admin, ui.RightAway, ui.AfterReload })
             (b.FontSize, b.MinHeight, b.Height, b.Padding, b.VerticalContentAlignment) = (18, 0, ButtonHeight, new Thickness(8, 0), VerticalAlignment.Center);
-        foreach (Button b in new[] { less, more })
+        foreach (Button b in new[] { less, more, ui.Undo, ui.Admin })
         {
             b.Height = SliderHeight;
             b.TemplateApplied += (_, e) => Hooks.Panel.Run(() =>   // the game's frame is at least 40 high; without this its top and bottom lines are cut off
@@ -416,8 +428,8 @@ internal static class FloraPanel
             c.VerticalAlignment = VerticalAlignment.Stretch;
         less.VerticalContentAlignment = more.VerticalContentAlignment = VerticalAlignment.Center;
         ui.Details.Children.Add(Row(Caption("Distance", double.NaN), less, ui.Track, more, ui.Distance, max));
-        ui.Details.Children.Add(Note($"Measured outwards from the block or structure, on every side. A block by itself at {ClearSettings.MaxDistance} m covers {2 * ClearSettings.MaxDistance} m across."));
-        ui.Details.Children.Add(Note("Took too much away? Reduce the range (0 gives everything back) and press Activate."));
+        ui.Details.Children.Add(Note($"Measured outwards on every side; 0 is only the block or building itself. A block by itself at {ClearSettings.MaxDistance} m covers {2 * ClearSettings.MaxDistance} m across."));
+        ui.Details.Children.Add(Note("Too much gone? Reduce the range and Activate, or Undo it all."));
         if (Hooks.Range.On)
         {
             ui.Details.Children.Add(Row(Caption("Show Preview"), ui.Range));
@@ -429,14 +441,25 @@ internal static class FloraPanel
         }
 
         var content = new StackPanel { Orientation = Orientation.Vertical, Spacing = 8 };
-        content.Children.Add(new TextBlock { Text = "Flora Controller", FontWeight = FontWeight.Bold, FontSize = 24 });
+        var title = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(ui.Admin, Dock.Right);
+        title.Children.Add(ui.Admin);
+        title.Children.Add(new TextBlock { Text = "Flora Controller", FontWeight = FontWeight.Bold, FontSize = 24 });
+        var both = new StackPanel { Orientation = Orientation.Vertical, Spacing = 8 };
+        both.Children.Add(title);
+        both.Children.Add(ui.MainPage = content);
+        both.Children.Add(ui.AdminPage = BuildAdmin(ui));
         content.Children.Add(Note("It can be placed by itself to clear a specified range and does not require power. Or, if placed on a structure it will clear around the entire building to the set range."));
         content.Children.Add(ui.Details);
         // Choose first, then make it so. Grow keeps room for all three warnings, so the status below never moves (user 2026-12-22).
         ui.On.VerticalAlignment = VerticalAlignment.Top;
         var activate = ui.ActivateRow = new DockPanel { LastChildFill = true };
-        DockPanel.SetDock(ui.On, Dock.Left);
-        activate.Children.Add(ui.On);
+        ui.Undo.VerticalAlignment = VerticalAlignment.Top;
+        var presses = new StackPanel { Orientation = Orientation.Vertical, Spacing = 4 };
+        presses.Children.Add(ui.On);
+        presses.Children.Add(ui.Undo);
+        DockPanel.SetDock(presses, Dock.Left);
+        activate.Children.Add(presses);
         activate.Children.Add(ui.Warnings);
         content.Children.Add(activate);
         var status = new StackPanel { Orientation = Orientation.Vertical };
@@ -447,7 +470,7 @@ internal static class FloraPanel
         ui.Root = new StackPanel { Orientation = Orientation.Vertical, Margin = new Thickness(0, 4, 10, 0), IsVisible = false };
         ui.Root.Children.Add(new Border
         {
-            Child = ui.Grown = new LayoutTransformControl { Child = content, VerticalAlignment = VerticalAlignment.Top },
+            Child = ui.Grown = new LayoutTransformControl { Child = both, VerticalAlignment = VerticalAlignment.Top },
             Padding = new Thickness(10),
             CornerRadius = new CornerRadius(4),
             BorderThickness = new Thickness(1),
@@ -456,6 +479,44 @@ internal static class FloraPanel
         });
         ui.Root.DetachedFromVisualTree += (_, _) => RangePreview.Deselect();
         return ui;
+    }
+
+    // ------------------------------------------------------------ the Admin page (user go 2026-12-24)
+
+    /// <summary>Who gets the Admin page: the PC that runs the world. The game's own admin check (CoreValidators.HasAdminAccess)
+    /// says yes to everybody in 4.1.1.97; once it means something, ask it here.</summary>
+    private static bool MayAdmin(Clearing.PanelInfo info) => info.IsPanel;
+
+    private static StackPanel BuildAdmin(Ui ui)
+    {
+        var page = new StackPanel { Orientation = Orientation.Vertical, Spacing = 8, IsVisible = false };
+        page.Children.Add(new TextBlock { Text = "Admin", FontWeight = FontWeight.Bold });
+        page.Children.Add(Row(Caption("Flora returns:", 130), ui.RightAway, ui.AfterReload));
+        page.Children.Add(Note("When someone presses Undo, or reduces the range and presses Activate."));
+        page.Children.Add(Note("Right away: the flora is back at once. After reload: only when the world has been saved and loaded again, so no trees appear in the middle of a fight."));
+        page.Children.Add(Note("One choice for the whole world, saved with it. Only whoever runs the world sees this page."));
+        return page;
+    }
+
+    private static void ShowAdmin(Ui ui, bool on)
+    {
+        ui.AdminPage.IsVisible = on;
+        ui.MainPage.IsVisible = !on;
+        ui.Admin.Content = on ? "Back" : "Admin";
+    }
+
+    private static void MarkLater(Ui ui, bool later)
+    {
+        ui.Later = later;
+        Mark(ui.RightAway, !later);
+        Mark(ui.AfterReload, later);
+    }
+
+    private static void SetLater(Ui ui, bool later)
+    {
+        MarkLater(ui, later);
+        ui.HoldLaterUntil = DateTime.UtcNow.AddSeconds(1.5);   // the answer on its way may still be the old one
+        Singleton<VRageCore>.Instance.UpdateQueue.Enqueue(() => Hooks.Main.Run(() => Clearing.SetLater(later)));
     }
 
     private static TextBlock Note(string text) => new()
@@ -537,15 +598,30 @@ internal static class FloraPanel
             Preview.Clear(id);   // back to the real setting: no preview left
     }
 
-    /// <summary>Activate: the preview becomes the setting. At 0 m it gives everything back (De-Activated).</summary>
+    /// <summary>Activate: the preview becomes the setting. 0 m is a distance like any other: only the block or building itself. Undo gives everything back.</summary>
     private static void Activate(Ui ui)
     {
         if (ui.Page is not { } page || ui.Block is not { } id)
             return;
         StopTyping(ui);
-        ClearSettings settings = ui.Settings with { On = ui.Settings.Distance > 0, Old = SettingsOn(page).Old };   // the box may hold a stale mark
+        ClearSettings settings = ui.Settings with { On = true, Undone = false, Old = SettingsOn(page).Old };   // the box may hold a stale mark
+        Commit(ui, page, id, settings, "Status: Starting...");
+    }
+
+    /// <summary>As if the block were deleted, but it stays: everything it cleared comes back, inside the building too, and it is
+    /// De-Activated at the starting range (user go 2026-12-24). A waiting preview simply ends.</summary>
+    private static void Undo(Ui ui)
+    {
+        if (ui.Page is not { } page || ui.Block is not { } id)
+            return;
+        StopTyping(ui);
+        Commit(ui, page, id, ClearSettings.Default with { Undone = true, Old = SettingsOn(page).Old }, "Status: Not active");
+    }
+
+    private static void Commit(Ui ui, BlockVisualsBlockDetailModel page, EntityId id, ClearSettings settings, string status)
+    {
         ui.Settings = ui.Committed = settings;
-        SetStatus(ui, settings.On ? "Status: Starting..." : "Status: Not active");
+        SetStatus(ui, status);
         ui.HoldStatusUntil = DateTime.UtcNow.AddSeconds(1.5);
         Preview.Clear(id);
         if (RangePreview.IsOn(id))
@@ -556,7 +632,7 @@ internal static class FloraPanel
 
     /// <summary>Does the preview differ from what the block is really set to?</summary>
     private static bool Dirty(Ui ui) =>
-        ui.Settings with { On = false, Old = false } != ui.Committed with { On = false, Old = false };
+        ui.Settings with { On = false, Old = false, Undone = false } != ui.Committed with { On = false, Old = false, Undone = false };
 
     private static void ShowRange(Ui ui, bool on)
     {
@@ -597,6 +673,8 @@ internal static class FloraPanel
         ClearSettings s = ui.Settings;
         bool dirty = Dirty(ui);
         Mark(ui.On, dirty);
+        ui.Undo.IsEnabled = !ui.Committed.Undone;   // done already
+        ui.Undo.Opacity = ui.Undo.IsEnabled ? 1 : 0.3;
         ShowWarning(ui, dirty);
         Mark(ui.Solid, s.Solid && !s.Soft);
         Mark(ui.Soft, !s.Solid);

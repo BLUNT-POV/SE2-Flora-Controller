@@ -3,6 +3,7 @@ using Keen.VRage.Core;
 using Keen.VRage.Core.Game.Components;
 using Keen.VRage.Core.Game.Systems;
 using Keen.VRage.DCS.Components;
+using Keen.VRage.DCS.Signals;
 using Keen.VRage.Game.Models;
 using Keen.VRage.Library.Mathematics;
 using Keen.VRage.Physics.Colliders;
@@ -186,10 +187,16 @@ internal static class Collision
                 _index.Clear();
             _index[world] = ix = new Index();
         }
-        if (ix.Sectors.TryGetValue(id, out var p) && p.Entity.Scene != null && p.Builder != null)
-            return p;
+        // A sector the game has unloaded keeps its Scene; only the "destroyed" mark tells (as RangePreview.Alive).
+        bool gone = false;
+        if (ix.Sectors.TryGetValue(id, out var p))
+        {
+            if (EntityInternalSignalsApi.Constructed(p.Entity) && p.Builder != null)
+                return p;
+            gone = true;   // look again at once: it may have been loaded anew
+        }
         long now = System.Environment.TickCount64;
-        if (now - ix.BuiltMs < 1000)
+        if (!gone && now - ix.BuiltMs < 1000)
             return null;
         ix.BuiltMs = now;
         ix.Sectors.Clear();

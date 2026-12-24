@@ -45,6 +45,40 @@ namespace SE2FloraController.Game;
 internal static class Preview
 {
     internal static FieldInfo? Sectors, RenderSector;   // PlanetFloraComponent._sectors, LogicalFloraClientSector._renderSector
+    internal static MethodInfo? MakePicture;            // LogicalFloraClientSectorObjectBuilder.SpawnInstance
+    internal static FieldInfo? Pictures;                // the same builder's _renderInstances
+
+    /// <summary>A plant's picture. The game makes none for a plant that was on the removed list when its sector loaded (a world
+    /// load, or flying back to the place), so it is made here the game's own way.</summary>
+    private static bool PictureOf(LogicalFloraClientSector sector, short index, out FloraSectorEntity.FloraInstance picture, out bool made)
+    {
+        made = false;
+        foreach (FloraSectorEntity.FloraInstance r in sector.Builder.RenderInstances)
+            if (r.InstanceId == index)
+            {
+                picture = r;
+                return true;
+            }
+        picture = default;
+        foreach (FloraItemInstance item in sector.Builder.Instances)
+            if (item.Index == index)
+            {
+                if (!float.IsFinite(item.Scale) || item.Scale <= 0)
+                    return false;
+                picture = (FloraSectorEntity.FloraInstance)MakePicture!.Invoke(sector.Builder, [item, Clearing.GetDefinition!.Invoke(sector.Builder, [item])])!;
+                return made = true;
+            }
+        return false;
+    }
+
+    /// <summary>The game only takes a picture away (plant cut down) when it is in its own list.</summary>
+    private static void KeepPicture(LogicalFloraClientSector sector, FloraSectorEntity.FloraInstance picture)
+    {
+        var list = (Keen.VRage.Library.Memory.Buffer<FloraSectorEntity.FloraInstance>)Pictures!.GetValue(sector.Builder)!;
+        list.Add(picture);
+        Pictures.SetValue(sector.Builder, list);
+    }
+
     internal static FieldInfo? ClientRemoved;           // PlanetFloraClientComponent._removedItems (step 2)
 
     // ------------------------------------------------------------ step 2: collision (both worlds) and live returns
@@ -87,7 +121,7 @@ internal static class Preview
     private static void Fail(Exception ex)
     {
         if (++_failures <= 5)
-            Log.Write($"Collision change failed: {ex.GetType().Name}: {ex.Message}");
+            Log.Write($"Giving back failed: {ex.GetType().Name}: {ex.Message}");
     }
 
     /// <summary>Server world's step: the server's copy of the colliders, and the live returns.</summary>
@@ -142,7 +176,8 @@ internal static class Preview
         foreach (Entity e in client.GetEntitiesOfType<PlanetFloraClientComponent>())
             if (e.TryGet<PlanetFloraClientComponent>() is { } f)
                 floras.Add(f);
-        int pictures = 0, solid = 0, n = 0;
+        int pictures = 0, solid = 0, n = 0, made = 0;
+        var unseen = new Dictionary<LogicalFloraClientSector, PlanetFloraClientComponent>();   // sectors the game never drew: everything in them was gone
         while (_clientReturns.TryDequeue(out FloraItemId id))
         {
             n++;
@@ -157,23 +192,44 @@ internal static class Preview
                     if (sectors[id.SectorId] is not LogicalFloraClientSector sector)
                         continue;
                     Cache? cache = _caches.FirstOrDefault(k => ReferenceEquals(k.Sector, sector));
-                    if (cache != null && cache.Shown.Remove(id.ItemId))
-                        pictures++;   // the preview already shows it: it simply stays
-                    else if (RenderSector!.GetValue(sector) is FloraSectorEntity { IsValid: true } render)
-                        foreach (FloraSectorEntity.FloraInstance r in sector.Builder.RenderInstances)
-                            if (r.InstanceId == id.ItemId)
-                            {
-                                render.AddInstance(r);
-                                pictures++;
-                                break;
-                            }
+                    bool drawn = cache != null && cache.Shown.Remove(id.ItemId);   // the preview already shows it: it simply stays
+                    if (PictureOf(sector, id.ItemId, out FloraSectorEntity.FloraInstance picture, out bool fresh))
+                    {
+                        if (fresh)
+                        {
+                            KeepPicture(sector, picture);
+                            made++;
+                        }
+                        if (drawn)
+                            pictures++;
+                        else if (RenderSector!.GetValue(sector) is FloraSectorEntity { IsValid: true } render)
+                        {
+                            render.AddInstance(picture);
+                            pictures++;
+                        }
+                        else if (!sector.IsSpawned)
+                            unseen[sector] = flora;
+                    }
                     if (Collides && Collision.Find(client, id.SectorId) is { } physics && Collision.Item(physics, id.ItemId, out FloraItemInstance item))
                         solid += Collision.Show(physics, item) ? 1 : 0;
                 }
             }
             catch (Exception ex) { Fail(ex); }
         }
-        Log.Write($"Given back live on this PC: {n} plants, {pictures} pictures back, {solid} solid again now.");
+        foreach (var (sector, flora) in unseen)
+            try
+            {
+                // Only the removed ones that still have a picture: the game subtracts their number to see if anything is left to draw.
+                var gone = new HashSet<short>();
+                foreach (FloraSectorEntity.FloraInstance r in sector.Builder.RenderInstances)
+                    if (Clearing.KnownRemoved?.Invoke(flora, [new FloraItemId { SectorId = sector.Builder.SectorId, ItemId = r.InstanceId }]) is true)
+                        gone.Add(r.InstanceId);
+                sector.Spawn(gone);
+                if (sector.IsSpawned)
+                    pictures += sector.Builder.RenderInstances.Count - gone.Count;
+            }
+            catch (Exception ex) { Fail(ex); }
+        Log.Write($"Given back live on this PC: {n} plants, {pictures} pictures back ({made} made new, {unseen.Count} sectors drawn for the first time), {solid} solid again now.");
     }
     private const int TimerSeconds = 30;
     private const float MinRing = 10;          // the ring for the countdown is never smaller than this (a preview at 0 m)
@@ -276,7 +332,7 @@ internal static class Preview
         BoulderPreview.Reset();
     }
 
-    /// <summary>Big boulders in the ring vanish with the plants (Game\BoulderPreview.cs): Solid, distance above 0.</summary>
+    /// <summary>Big boulders in the ring vanish with the plants (Game\BoulderPreview.cs): Solid only.</summary>
     private static void BoulderStep(Session world, Snapshot? s, string label)
     {
         bool waits = s is { Pictures: true } && !ReferenceEquals(s, _ended);
@@ -285,7 +341,7 @@ internal static class Preview
         // Server world: deleted big boulders near the block come back live outside the ring (Game\BoulderReturn.cs).
         if (label == "server world" && looked)
             Hooks.BoulderReturns.Run(() => BoulderReturn.Step(waits ? s!.Block : null, waits ? s!.Structure : null, waits ? s!.Settings.Distance : 0, waits && s!.Settings.Solid));
-        bool active = waits && s!.Settings.Solid && s.Settings.Distance > 0;
+        bool active = waits && s!.Settings.Solid;
         Hooks.PreviewBoulders.Run(() => BoulderPreview.Tick(world, active ? s!.Structure : null, active ? s!.Settings.Distance : 0, label));
     }
 
@@ -321,8 +377,12 @@ internal static class Preview
                 Log.Write($"Preview ended: {TimerSeconds} s outside the ring, back to the Activated setting.");
             _pending = null;
         }
-        if (_pending is { } p && !ReferenceEquals(p.Block.Scene, world.Scene))
+        if (_pending is { } p && !RangePreview.Alive(p.Block, world))
+        {
             _pending = null;
+            InTheWay.Clear();
+            Log.Write("Preview ended: the block is gone.");
+        }
         if (_pending is { } q)
             Outline(q);
         lock (_lock)
@@ -471,7 +531,11 @@ internal static class Preview
             if (GiveBack.Find(id, out GiveBack.Spot spot, out object? owner))
             {
                 if (ReferenceEquals(owner, _cachedFor))   // only this block's plants come back
+                {
+                    if (!c.Render.ContainsKey(item.Index) && PictureOf(c.Sector, item.Index, out var picture, out _))
+                        c.Render[item.Index] = picture;
                     c.Entries.Add(new Entry(item.Index, id, spot.Center, spot.Half, spot.Solid, Ours: true));
+                }
                 continue;
             }
             if (Removed(c, item))
@@ -503,7 +567,7 @@ internal static class Preview
                 if ((_applyEntry & 255) == 255 && Stopwatch.GetElapsedTime(start).TotalMilliseconds >= BudgetMs)
                     return;
                 Entry e = c.Entries[_applyEntry];
-                bool covered = set.Distance > 0 && z.MayTouch(e.Center, e.Half.Length() + set.Distance)
+                bool covered = z.MayTouch(e.Center, e.Half.Length() + set.Distance)
                     && z.Contains(e.Center, e.Half, set.Distance) && (set.Solid && set.Soft || (e.Solid ? set.Solid : set.Soft));
                 if (e.Ours)
                 {
@@ -586,10 +650,25 @@ internal static class Preview
     private static int _shownLeft;
     private static Snapshot? _ended;
 
+    private static Zone? _upFor;
+    private static Vector3? _up;
+
+    /// <summary>Away from the nearest planet; null: there is none.</summary>
+    private static Vector3? UpAt(Session client, Vector3D at)
+    {
+        Vector3D? planet = null;
+        foreach (Entity e in client.GetEntitiesOfType<PlanetFloraClientComponent>())
+            if (e.TryGet<WorldTransformComponent>() is { } t && t.WorldTransform.Position is var p && (planet is not { } best || (p - at).LengthSquared() < (best - at).LengthSquared()))
+                planet = p;
+        return planet is { } middle && (at - middle).Length() > 1 ? (Vector3)Vector3D.Normalize(at - middle) : null;
+    }
+
     private static void Countdown(Session client, Snapshot? s)
     {
         if (s == null)
         {
+            if (_counting)
+                HideToast();   // the preview ended during the countdown: its message goes too
             _counting = false;
             return;
         }
@@ -598,7 +677,10 @@ internal static class Preview
             return;
         _here = here;
         float ring = Math.Max(s.Settings.Distance, MinRing);
-        bool inside = s.Structure.Contains(here, Vector3.Zero, ring);
+        // Height does not count here (user 2026-12-24): fly up as high as you like for a better view. What is cleared still goes by the real distance.
+        if (!ReferenceEquals(_upFor, s.Structure))
+            (_upFor, _up) = (s.Structure, UpAt(client, s.Structure.BoundCenter));
+        bool inside = _up is { } up ? s.Structure.ContainsAnyHeight(here, up, ring) : s.Structure.Contains(here, Vector3.Zero, ring);
         long now = Environment.TickCount64;
         if (inside)
         {
@@ -672,6 +754,13 @@ internal static class Preview
             _toastTimer.Start();
         }
         catch (Exception ex) { Log.Write($"Preview toast failed: {ex.Message}"); }
+    });
+
+    private static void HideToast() => Dispatcher.UIThread.Post(() =>
+    {
+        _toastTimer?.Stop();
+        if (_toast != null)
+            _toast.IsVisible = false;
     });
 
     private static void Center()

@@ -1,5 +1,5 @@
 # Builds Release and zips a package a player can run without building anything:
-#   SE2FloraController.dll, 0Harmony.dll, launch.cmd (double-click), launch.ps1, find-game.ps1, README.pdf, 0Harmony-LICENSE.txt, SE2Core-LICENSE.txt, the FloraController folder (the block),
+#   SE2FloraController.dll, 0Harmony.dll, launch.cmd (double-click), launch.ps1, find-game.ps1, README.pdf, LICENSE.txt, 0Harmony-LICENSE.txt, SE2Core-LICENSE.txt, the FloraController folder (the block),
 #   built-for.txt (the game build it was compiled against - the launcher won't pick an older one)
 # Output: dist\SE2-Flora-Controller_v<version>.zip
 param([string]$Version = "0.1.0")
@@ -22,6 +22,7 @@ Copy-Item (Join-Path $repo "tools\launch.cmd") $stage
 Copy-Item (Join-Path $repo "tools\launch.ps1") $stage
 Copy-Item (Join-Path $repo "tools\find-game.ps1") $stage
 & (Join-Path $repo "tools\readme-pdf.ps1") -Out (Join-Path $stage "README.pdf")
+Copy-Item (Join-Path $repo "LICENSE") (Join-Path $stage "LICENSE.txt")
 # SE2Core comes from Keen's prototype-engineers skill, also MIT.
 Copy-Item (Join-Path $repo "SE2Core\LICENSE.txt") (Join-Path $stage "SE2Core-LICENSE.txt")
 # Harmony is MIT: its licence text must travel with 0Harmony.dll.

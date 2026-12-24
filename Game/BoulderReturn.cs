@@ -60,11 +60,50 @@ internal static class BoulderReturn
         lock (_lock) return _live.Where(k => ReferenceEquals(k.Environment, environment)).Select(k => k.Id).ToList();
     }
 
+    // ------------------------------------------------------------ boulders that wait for their spot (user go 2026-12-24)
+
+    /// <summary>
+    /// The marker of a waiting boulder, as GiveBack.Marker for plants: the same sector with a negative number. The game
+    /// counts its boulders from 0 and only looks for exact ids, so it never matches one; it only travels along in the save.
+    /// </summary>
+    public static PlanetEntityId Marker(PlanetEntityId id) => id with { EntityId = ~id.EntityId };
+
+    public sealed record Waiter(PlanetEnvironmentServerComponent Environment, PlanetEntityId Id, Vector3D Center, Obstacles.Column Column);
+
+    private static volatile Waiter[] _waiting = [];   // the last look reached all around these
+
+    /// <summary>The marked boulders whose sector has loaded, and the points to look around them. Engine thread.</summary>
+    public static Waiter[] FindWaiting(List<Vector3D> points)
+    {
+        if (!Hooks.BoulderReturns.On)
+            return [];
+        List<Rock> seen;
+        lock (_lock) seen = _seen.Values.ToList();
+        var found = new List<Waiter>();
+        foreach (Rock r in seen)
+        {
+            if (DeletedOf(r.Key.Environment) is not { } deleted || !deleted.Contains(Marker(r.Key.Id)))
+                continue;
+            found.Add(new(r.Key.Environment, r.Key.Id, r.Center, ColumnOf(r)));
+            points.Add(r.Center - new Vector3D(r.Size, r.Size, r.Size));
+            points.Add(r.Center + new Vector3D(r.Size, r.Size, r.Size));
+        }
+        return found.ToArray();
+    }
+
+    /// <summary>Obstacles.Look has been all around them: a save may decide about them now.</summary>
+    public static void Looked(Waiter[] waiting) => _waiting = waiting;
+
+    /// <summary>Any thread.</summary>
+    public static IEnumerable<Waiter> WaitingIn(PlanetEnvironmentServerComponent environment) =>
+        _waiting.Where(w => ReferenceEquals(w.Environment, environment));
+
     /// <summary>The world is destroyed (Clearing's unload hooks): forget everything.</summary>
     public static void Reset()
     {
         lock (_lock) { _seen.Clear(); _live.Clear(); _failed.Clear(); }
         _last = default;
+        _waiting = [];
     }
 
     // ------------------------------------------------------------ recipes
@@ -118,7 +157,7 @@ internal static class BoulderReturn
             var key = new Key(b.Environment, (PlanetEntityId)b.Id);
             all[key] = new Rock(key, b.Recipe ?? all.GetValueOrDefault(key)?.Recipe, b.Center, b.Size);
         }
-        return all.Values.Where(r => r.Key.Environment.Entity.Scene != null && Covers(structure, r.Center, ClearSettings.MaxDistance)).ToList();
+        return all.Values.Where(r => r.Key.Environment.Entity.Scene != null && !GiveBack.IsOrphan(r.Key.Environment, r.Key.Id) && Covers(structure, r.Center, ClearSettings.MaxDistance)).ToList();
     }
 
     private static bool Covers(Zone structure, Vector3D at, float distance) =>
@@ -157,7 +196,7 @@ internal static class BoulderReturn
         foreach (Rock r in near)
         {
             string state;
-            if (solid && distance > 0 && Covers(structure, r.Center, distance)) state = "inside the preview ring";
+            if (solid && Covers(structure, r.Center, distance)) state = "inside the preview ring";
             else if (Clearing.OthersCover(block, new GiveBack.Spot(r.Center, Vector3.Zero, true))) state = "another block covers it";
             else if (Obstacles.HeldBy(ColumnOf(r)) is { } holder) state = $"held by {holder}";
             else if (r.Recipe == null) state = "no recipe";
@@ -193,8 +232,9 @@ internal static class BoulderReturn
 
     // ------------------------------------------------------------ Activate (Clearing.ReturnLive)
 
-    /// <summary>Deleted before this load, within the maximum range of a block that was just set, covered by none, held by nothing.</summary>
-    private static List<Rock> Returning(IEnumerable<Entity> blocks)
+    /// <summary>Deleted before this load, within the maximum range of a block that was just set, covered by none, held by nothing.
+    /// After an Undo a vehicle holds one too: it is put down for the next save and reload, as all are with <paramref name="later"/>.</summary>
+    private static List<Rock> Returning(IEnumerable<Entity> blocks, bool later)
     {
         var found = new Dictionary<Key, Rock>();
         foreach (Entity block in blocks)
@@ -204,22 +244,30 @@ internal static class BoulderReturn
             List<Rock> seen;
             lock (_lock) seen = _seen.Values.ToList();
             foreach (Rock r in seen)
-                if (r.Key.Environment.Entity.Scene != null && Covers(structure, r.Center, ClearSettings.MaxDistance)
+                if (r.Key.Environment.Entity.Scene != null && !GiveBack.IsOrphan(r.Key.Environment, r.Key.Id) && Covers(structure, r.Center, ClearSettings.MaxDistance)
                     && !Clearing.BoulderCovered(r.Center) && Obstacles.HeldBy(ColumnOf(r)) == null)
-                    found[r.Key] = r;
+                {
+                    if (later || block.TryGet<FunctionalBlockComponent>() is { } fb && Clearing.IsUndone(fb) && Obstacles.VehicleIn(ColumnOf(r)) != null)
+                        GiveBack.BoulderReturnsLater(new(r.Key.Environment, r.Key.Id, r.Center, r.Size, r.Recipe), ColumnOf(r), block.TryGet<FunctionalBlockComponent>());
+                    else
+                        found[r.Key] = r;
+                }
         }
         return found.Values.ToList();
     }
 
     /// <summary>Would come back if this preview were Activated, held or not (Game\InTheWay.cs).</summary>
     public static List<Obstacles.Column> WouldReturn(object block, Zone structure, float distance, bool solid) =>
-        Near(structure).Where(r => !(solid && distance > 0 && Covers(structure, r.Center, distance)) && !Clearing.OthersCover(block, new GiveBack.Spot(r.Center, Vector3.Zero, true)))
+        Near(structure).Where(r => !(solid && Covers(structure, r.Center, distance)) && !Clearing.OthersCover(block, new GiveBack.Spot(r.Center, Vector3.Zero, true)))
             .Select(ColumnOf).ToList();
+
+    /// <summary>Admin choice "After reload": nothing comes back now, the next save lets the boulders deleted earlier near these blocks go.</summary>
+    public static void NextLoad(IEnumerable<Entity> blocks) => Returning(blocks, later: true);
 
     /// <summary>For real: these boulders (cleared since the load) and the ones deleted earlier near the blocks just set.</summary>
     public static void Activate(List<GiveBack.OwnedBoulder> cleared, IEnumerable<Entity> blocks)
     {
-        var all = Returning(blocks).ToDictionary(r => r.Key);
+        var all = Returning(blocks, later: false).ToDictionary(r => r.Key);
         foreach (GiveBack.OwnedBoulder b in cleared)
         {
             var key = new Key(b.Environment, (PlanetEntityId)b.Id);
@@ -239,6 +287,7 @@ internal static class BoulderReturn
                 DeletedOf(r.Key.Environment)?.Remove(r.Key.Id);   // the game builds it itself on the next load
                 later++;
             }
+            DeletedOf(r.Key.Environment)?.Remove(Marker(r.Key.Id));   // it waits no more
             lock (_lock) _seen.Remove(r.Key);
         }
         if (all.Count > 0)

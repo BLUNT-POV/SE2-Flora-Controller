@@ -49,7 +49,7 @@ internal static class Clearing
     }
 
     /// <summary>For the terminal page.</summary>
-    internal readonly record struct PanelInfo(bool IsPanel, ClearSettings Settings, string Status, ClearSettings? Pending = null, bool Held = false);   // Pending: a preview waiting for Activate; Held: blocks keep flora away (Show Preview on)
+    internal readonly record struct PanelInfo(bool IsPanel, ClearSettings Settings, string Status, ClearSettings? Pending = null, bool Held = false, bool Later = false);   // Pending: a preview waiting for Activate; Held: blocks keep flora away (Show Preview on); Later: the Admin choice "After reload"
 
     private static readonly Dictionary<FunctionalBlockComponent, PanelState> _panels = new();
     private static PanelState[] _active = [];
@@ -69,6 +69,26 @@ internal static class Clearing
     private static readonly HashSet<PlanetFloraServerComponent> _searched = new();
     private static long _lastWork;
 
+    private static bool _later;   // Admin (user go 2026-12-24): what comes back waits for a save and reload, so no forest drops into a fight
+
+    /// <summary>Undo was pressed on this block and nothing Activated since. Engine thread, or a save.</summary>
+    internal static bool IsUndone(object block) =>
+        block is FunctionalBlockComponent b && ClearSettings.TryRead(b.DisplayName.RawText, out ClearSettings s) && s.Undone;
+
+    /// <summary>The Admin page: one choice for the whole world, saved with it. Engine thread, on the PC that runs the world.</summary>
+    internal static void SetLater(bool later)
+    {
+        if (!WorldAlive(out Session server) || !ReferenceEquals(server, _session) || later == _later)
+            return;
+        _later = later;
+        foreach (Entity e in server.GetEntitiesOfType<PlanetFloraServerComponent>())
+            if (e.TryGet<PlanetFloraServerComponent>() is { } flora)
+                GiveBack.SetReturnsLater(flora, later);
+        Log.Write($"Admin: flora returns {(later ? "after a save and reload" : "right away")}.");
+        if (!later)
+            CountReturning(release: true);   // what was waiting for the reload may come now
+    }
+
     private static bool WorldAlive(out Session server)
     {
         server = Sessions.Server!;
@@ -85,7 +105,7 @@ internal static class Clearing
     {
         _panels.Clear(); _known.Clear(); _active = []; _swept.Clear(); _queue.Clear();
         _current = null; _nextIndex = 0; _loggedCleared = 0; _session = null;
-        _loggedLists = ""; _blocks.Clear(); _justSet.Clear(); _adoptedWaiting = 0; _waiting = false; _searched.Clear();
+        _loggedLists = ""; _blocks.Clear(); _justSet.Clear(); _adoptedWaiting = 0; _waiting = false; _searched.Clear(); _later = false;
         lock (_wiped) _wiped.Clear();
     }
 
@@ -145,7 +165,9 @@ internal static class Clearing
                 Preview.AddReach(structure, points);
         foreach (var (_, structure) in RangePreview.Showing)
             Preview.AddReach(structure, points);
+        var boulders = BoulderReturn.FindWaiting(points);
         Obstacles.Look(server, _blocks, points);
+        BoulderReturn.Looked(boulders);
         Obstacles.LookedFor = previewed;
     }
 
@@ -156,7 +178,14 @@ internal static class Clearing
     {
         foreach (Entity e in server.GetEntitiesOfType<PlanetFloraServerComponent>())
         {
-            if (e.TryGet<PlanetFloraServerComponent>() is not { } flora || !_searched.Add(flora) || GiveBack.CountWaiting(flora) is not (> 0 and var n))
+            if (e.TryGet<PlanetFloraServerComponent>() is not { } flora || !_searched.Add(flora))
+                continue;
+            if (GiveBack.ReturnsLater(flora) && !_later)
+            {
+                _later = true;
+                Log.Write("Admin: flora returns after a save and reload (saved with this world).");
+            }
+            if (GiveBack.CountWaiting(flora) is not (> 0 and var n))
                 continue;
             Log.Write($"World loaded with {n} cleared plants waiting for their spot to be free.");
             _waiting = true;
@@ -171,7 +200,7 @@ internal static class Clearing
         foreach (PanelState p in _panels.Values)
             p.Seen = false;
         bool changed = false;
-        int before = _blocks.Count;
+        var before = _blocks.ToList();
         _blocks.Clear();
         foreach (Entity e in server.GetEntitiesOfType<FunctionalBlockComponent>())
         {
@@ -193,28 +222,30 @@ internal static class Clearing
             changed = true;
             Log.Write("A Flora Controller was switched off or removed.");
         }
+        bool blockGone = before.Exists(b => !_blocks.Contains(b));
         if (!changed)
         {
-            if (_blocks.Count < before || _justSet.Count > 0)
-                CountReturning();   // a block that was Off is gone: its plants are on nobody's list now
+            if (blockGone || _justSet.Count > 0)
+                CountReturning(blockGone);   // a block that was Off is gone: its plants are on nobody's list now
             return;
         }
         _active = _panels.Values.Where(p => p.Zone != null).ToArray();
-        CountReturning();
+        CountReturning(blockGone);
         _version++;
         _queue.Clear();
         _current = null;
     }
 
-    private static void CountReturning()
+    /// <param name="release">Bring back what nothing holds any more, also when no block was just set.</param>
+    private static void CountReturning(bool blockGone = false, bool release = false)
     {
         GiveBack.ZonesChanged(
             (block, s) => _panels.TryGetValue((FunctionalBlockComponent)block, out PanelState? p) && p.Zone is { } z
                 && z.Takes(s.Solid) && z.MayTouch(s.Center, s.Half.Length()) && z.Contains(s.Center, s.Half, z.Distance),
             _active.Select(p => p.Block).ToArray(),
             block => _blocks.Contains((FunctionalBlockComponent)block),
-            c => _active.Any(p => p.Zone!.Solid && p.Zone.Contains(c, Vector3.Zero, p.Zone.Distance)));
-        ReturnLive();
+            c => BoulderCoveredBy(c)?.Block, blockGone);
+        ReturnLive(release);
         LogLists();
     }
 
@@ -240,7 +271,16 @@ internal static class Clearing
     {
         if (!ClearSettings.TryRead(block.DisplayName.RawText, out ClearSettings settings))
         {
-            settings = _known.GetValueOrDefault(block, ClearSettings.Default);
+            if (!_known.TryGetValue(block, out settings))
+            {
+                settings = ClearSettings.Default;
+                ShowGps(block, "just placed");
+            }
+            block.DisplayName = settings.WriteTo(block.DisplayName.RawText);
+        }
+        else if (!settings.On && ClearSettings.NeedsGps(block.DisplayName.RawText))
+        {   // De-Activated and placed before new blocks came with a marker: findable again. Once; the player may switch it off.
+            ShowGps(block, "De-Activated, placed earlier");
             block.DisplayName = settings.WriteTo(block.DisplayName.RawText);
         }
         if (_known.TryGetValue(block, out ClearSettings before) && before != settings)
@@ -250,6 +290,15 @@ internal static class Clearing
         }
         _known[block] = settings;
         return settings;
+    }
+
+    /// <summary>The game's own Show On HUD switch, so the player finds the block again (user go 2026-12-24).</summary>
+    private static void ShowGps(FunctionalBlockComponent block, string why)
+    {
+        if (block.ShowOnHud)
+            return;
+        block.ShowOnHud = true;
+        Log.Write($"GPS marker switched on for a Flora Controller ({why}).");
     }
 
     /// <returns>True if the zone is new or different.</returns>
@@ -301,9 +350,9 @@ internal static class Clearing
         return true;
     }
 
-    /// <summary>What the block is really set to, no preview; De-Activated counts as 0 m.</summary>
+    /// <summary>What the block is really set to, no preview; De-Activated covers nothing.</summary>
     internal static ClearSettings RealSettings(FunctionalBlockComponent block) =>
-        SettingsOf(block) is { On: true } settings ? settings : SettingsOf(block) with { Distance = 0 };
+        SettingsOf(block) is { On: true } settings ? settings : SettingsOf(block) with { Distance = 0, Solid = false, Soft = false };
 
     /// <summary>For the live preview: does an Activated block other than this one keep the spot clear? Any thread (zones never change once made).</summary>
     internal static bool OthersCover(object block, GiveBack.Spot s)
@@ -339,7 +388,7 @@ internal static class Clearing
         {
             Log.Write($"Found {_adoptedWaiting} of the waiting plants.");
             _adoptedWaiting = 0;
-            CountReturning();
+            CountReturning(release: true);
         }
         if (!idle || _queue.Count > 0)
             _lastWork = Stopwatch.GetTimestamp();
@@ -587,7 +636,7 @@ internal static class Clearing
             // saves that it is gone, tells the clients.
             var recipe = BoulderReturn.RecipeOf(environment, boulder.Id!.Value);   // before the delete forgets it
             BoulderDeleted!.Invoke(environment, [entity, boulder.Id!.Value]);
-            GiveBack.BoulderRemoved(environment, boulder.Id!.Value, center, BoulderColumn(boulder, center, size), size, recipe);
+            GiveBack.BoulderRemoved(environment, boulder.Id!.Value, center, BoulderColumn(boulder, center, size), size, recipe, panel.Block);
             panel.Boulders++;
             Log.Write($"Removed a {size:F0} m boulder.");
         }
@@ -622,13 +671,20 @@ internal static class Clearing
 
     // ------------------------------------------------------------ Activate
 
-    /// <summary>Live preview step 2: plants no block covers any more come back now, visible and solid, unless held back.</summary>
-    private static void ReturnLive()
+    /// <summary>Live preview step 2: plants no block covers any more come back now, visible and solid, unless held back. Only when a
+    /// block was just set (Activate, Undo) or with <paramref name="release"/>: never because one was deleted or destroyed.</summary>
+    private static void ReturnLive(bool release)
     {
-        if (!Hooks.Collide.On)
+        if (!Hooks.Collide.On || _justSet.Count == 0 && !release)
             return;
-        if (_justSet.Count > 0)
-            LookAround(_session!);   // the last look may be from before the preview reached this far
+        LookAround(_session!);   // the last look may be from before the preview reached this far, or before an Undo
+        if (_later)
+        {
+            if (Hooks.BoulderReturns.On)
+                Hooks.BoulderReturns.Run(() => BoulderReturn.NextLoad(_justSet));
+            _justSet.Clear();
+            return;
+        }
         if (Hooks.BoulderReturns.On)
             Hooks.BoulderReturns.Run(() => BoulderReturn.Activate(GiveBack.TakeReturningBoulders(), _justSet));
         _justSet.Clear();
@@ -762,7 +818,7 @@ internal static class Clearing
     {
         Entity? entity = Find(id);
         PanelInfo info = ReadState(entity?.TryGet<FunctionalBlockComponent>());
-        return info.IsPanel ? info with { Pending = Preview.PendingOf(entity!), Held = InTheWay.HeldAt(entity!.TryGet<FunctionalBlockComponent>()) } : info;
+        return info.IsPanel ? info with { Pending = Preview.PendingOf(entity!), Held = InTheWay.HeldAt(entity!.TryGet<FunctionalBlockComponent>()), Later = _later } : info;
     }
 
     private static PanelInfo ReadState(FunctionalBlockComponent? block)
@@ -771,7 +827,11 @@ internal static class Clearing
             return default;
         ClearSettings settings = SettingsOf(block);
         GiveBack.Counts counts = GiveBack.CountsOf(block);
-        string returning = counts.Returning > 0 ? $"\nWaiting for a free spot (a block stands where they grew): {counts.Returning}." : "";
+        int coming = counts.Returning + GiveBack.BouldersComing(block);
+        string returning = coming == 0 ? settings.Undone ? "\nUndone: the flora is back." : ""
+            : _later ? $"\nComes back after a save and reload: {coming}."
+            : settings.Undone ? $"\nWaiting for a free spot: {coming}."
+            : $"\nWaiting for a free spot (a block stands where they grew): {coming}.";
         if (!settings.On)
             return new(true, settings, "Status: Not active" + returning);
         if (!_panels.TryGetValue(block, out PanelState? state))
