@@ -49,7 +49,7 @@ Set it up, then press Activate.
 
 Open the block's terminal and select the Flora Controller in the list. The FLORA CONTROLLER box has:
 
-<img src="images/settings.jpg" alt="The Flora Controller settings box: distance 125 m, status Active with the Solid, Soft and Total counts" width="600">
+<img src="images/settings.jpg" alt="The Flora Controller settings box of a new block: Solid, distance 20 m, Activate and Undo, status Not active" width="600">
 
 | Setting | Choices | New block |
 |---|---|---|
@@ -81,6 +81,8 @@ With **Show Preview** ON, the nearest vehicles and blocks in the way get a red o
 that still keep flora away stay marked after Activate while Show Preview is ON.
 
 ### Admin
+
+<img src="images/admin.jpg" alt="The Admin page: Flora returns Right away or After reload" width="600">
 
 **Admin**, at the top right of the box, opens a page with one choice for the whole world, saved with it. Only whoever runs the world
 sees it. It counts when someone presses Undo, or reduces the range and presses Activate:
@@ -134,9 +136,9 @@ at one fixed height, 300 m above the block (higher for a wide or tall structure)
 ## Took too much away?
 
 Slide the distance down (or go from Both to Solid or Soft), press **Activate**: what
-the block no longer covers is back at once. Below, left: the range is reduced but not activated yet, so the Warnings show. Right: the forest is back around a 20 m range.
+the block no longer covers is back at once. Below: the forest is back around a 20 m range.
 
-<img src="images/undo-settings.jpg" alt="Settings box after reducing the range to 13 m: three red Warnings next to Activate" width="400"> <img src="images/undo-overhead.webp" alt="Overhead View at 20 m: the forest is back outside the ring" width="400">
+<img src="images/undo-overhead.webp" alt="Overhead View at 20 m: the forest is back outside the ring" width="400">
 
 - **Undo** is the only button that puts everything back, as if the block were gone, also the trees inside the building. The block stays: press Activate to clear again.
 - **Block deleted or destroyed:** what it cleared stays cleared until you save and load the world again, then it is back, inside the
