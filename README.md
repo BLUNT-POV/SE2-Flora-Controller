@@ -1,5 +1,9 @@
 # SE2 - Flora Controller
 
+**Download:** [SE2-Flora-Controller_v1.2.zip](https://github.com/BLUNT-POV/SE2-Flora-Controller/releases/download/v1.2/SE2-Flora-Controller_v1.2.zip)
+
+[![YouTube](https://img.shields.io/badge/-FF0000?style=flat&logo=youtube&logoColor=white)](https://youtu.be/5_KlBCll4V8) **[Watch the video on YouTube](https://youtu.be/5_KlBCll4V8)**
+
 Space Engineers 2 prototype plugin (`SE2FloraController.dll`) that adds one block, the Flora Controller.
 
 ## Description
@@ -33,6 +37,8 @@ checked by anyone. Only run it if you trust the person who gave you this zip, an
 save you care about first.
 
 ## Try it
+
+**Download:** [SE2-Flora-Controller_v1.2.zip](https://github.com/BLUNT-POV/SE2-Flora-Controller/releases/download/v1.2/SE2-Flora-Controller_v1.2.zip)
 
 Unzip into `C:\Games\SE2FloraController`, or into your existing plugins folder if you already have one. Keep `0Harmony.dll`
 and the `FloraController` folder in the same folder as `SE2FloraController.dll`; the plugin needs all three. Then run it one of two ways:
