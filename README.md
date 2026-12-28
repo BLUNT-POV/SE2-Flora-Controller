@@ -4,6 +4,8 @@
 
 [![YouTube](https://img.shields.io/badge/-FF0000?style=flat&logo=youtube&logoColor=white)](https://youtu.be/5_KlBCll4V8) **[Watch the video on YouTube](https://youtu.be/5_KlBCll4V8)**
 
+**[#SE2Prototypes: more Space Engineers 2 prototypes on YouTube](https://www.youtube.com/hashtag/se2prototypes)**
+
 Space Engineers 2 prototype plugin (`SE2FloraController.dll`) that adds one block, the Flora Controller.
 
 ## Description
