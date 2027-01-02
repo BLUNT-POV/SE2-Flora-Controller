@@ -132,6 +132,10 @@ plants inside the new range vanish, plants the block would give back appear agai
 
 A block by itself at 125 m, before and after clearing: the dark blue ring is the range edge, the small net in the middle is where the block stands.
 
+<img src="images/structure-ring.jpg" alt="Overhead View of a base at 20 m: the ring follows the outline of the building" width="400">
+
+On a structure, the ring follows the whole building. Here at 20 m.
+
 Switch **Overhead View** ON and you see the ring from straight above the block, in about a second. The camera stays
 at one fixed height, 300 m above the block (higher for a wide or tall structure). The top of the screen is the way you were facing.
 
