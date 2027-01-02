@@ -38,6 +38,16 @@ Engineers 2 with the same access to your PC as any program you start, and it is 
 checked by anyone. Only run it if you trust the person who gave you this zip, and back up any
 save you care about first.
 
+## AI disclosure
+
+I used an AI coding tool to help write this plugin. The idea, the design decisions and the in-game testing are mine.
+
+- **There is no AI inside the plugin.**
+- **It sends nothing anywhere.** It has no network code or tracking, and its log files stay on your own PC.
+- **You can check for yourself.** The source code is right here.
+
+If you find a bug, please open an issue.
+
 ## Try it
 
 **Download:** [SE2-Flora-Controller_v1.2.zip](https://github.com/BLUNT-POV/SE2-Flora-Controller/releases/download/v1.2/SE2-Flora-Controller_v1.2.zip)
